@@ -16,6 +16,7 @@ struct ExactDecimal: Sendable {
     var exponent: Int
 
     static let zero = ExactDecimal(isNegative: false, limbs: [], exponent: 0)
+    static let half = ExactDecimal(5, exponent: -1)
 
     init(isNegative: Bool, limbs: [UInt32], exponent: Int) {
         self.isNegative = isNegative && !limbs.isEmpty
@@ -23,14 +24,15 @@ struct ExactDecimal: Sendable {
         self.exponent = limbs.isEmpty ? 0 : exponent
     }
 
-    init(_ integer: Int) {
+    /// `integer × 10^exponent`
+    init(_ integer: Int, exponent: Int = 0) {
         var rest = integer.magnitude
         var limbs: [UInt32] = []
         while rest > 0 {
             limbs.append(UInt32(rest % 1_000_000_000))
             rest /= 1_000_000_000
         }
-        self.init(isNegative: integer < 0, limbs: limbs, exponent: 0)
+        self.init(isNegative: integer < 0, limbs: limbs, exponent: exponent)
     }
 
     /// Returns nil when the number is longer than ``maximumDigits``.
@@ -130,7 +132,10 @@ struct ExactDecimal: Sendable {
         Self(isNegative: a.isNegative != b.isNegative, limbs: product(a.limbs, b.limbs), exponent: a.exponent + b.exponent)
     }
 
-    static func < (a: Self, b: Self) -> Bool { (a - b).isNegative }
+    static func < (a: Self, b: Self) -> Bool {
+        guard a.exponent == b.exponent, a.isNegative == b.isNegative else { return (a - b).isNegative }
+        return a.isNegative ? isLess(b.limbs, a.limbs) : isLess(a.limbs, b.limbs)
+    }
 
     /// The quotient, exact where the division terminates within `digits`
     /// significant digits, otherwise rounded half to even.
@@ -143,13 +148,34 @@ struct ExactDecimal: Sendable {
         let exponent = exponent - divisor.exponent - shift
         if remainder.isEmpty { return (Self(isNegative: negative, limbs: quotient, exponent: exponent), false) }
 
-        let excess = Self.digits(quotient).count - digits
+        return (Self.rounded(negative, quotient, exponent, digits: digits, hasRest: true), true)
+    }
+
+    /// The square root of `self / divisor`, neither of them negative, rounded
+    /// once like ``divided(by:digits:)``.
+    func squareRoot(over divisor: Self, digits: Int) -> (value: Self, isRounded: Bool) {
+        precondition(!divisor.isZero && !divisor.isNegative && !isNegative, "a root needs a ratio that isn't negative")
+        guard !isZero else { return (.zero, false) }
+        // Enough digits for the root, and an even exponent that can be halved.
+        var shift = max(0, 2 * digits + 2 + Self.digits(divisor.limbs).count - Self.digits(limbs).count + 1)
+        if (exponent - divisor.exponent - shift) % 2 != 0 { shift += 1 }
+        let (square, remainder) = Self.division(Self.scaled(limbs, by: shift), divisor.limbs)
+        let root = Self.integerSquareRoot(square)
+        let halved = (exponent - divisor.exponent - shift) / 2
+        let isExact = remainder.isEmpty && Self.product(root, root) == square
+        let value = Self(isNegative: false, limbs: root, exponent: halved)
+        if isExact, Self.significantDigits(root) <= digits { return (value, false) }
+        return (Self.rounded(false, root, halved, digits: digits, hasRest: !isExact), true)
+    }
+
+    /// Rounds half to even. `hasRest` says that something lies beyond the given digits.
+    private static func rounded(_ negative: Bool, _ limbs: [UInt32], _ exponent: Int, digits: Int, hasRest: Bool) -> Self {
+        let excess = Self.digits(limbs).count - digits
         guard excess > 0 else { preconditionFailure("the shift leaves at least one digit to round") }
-        var (kept, rest) = Self.division(quotient, Self.scaled([1], by: excess))
-        let half = Self.scaled([5], by: excess - 1)
-        let roundsUp = Self.isLess(half, rest) || (half == rest) // the remainder lies above the half
-        if roundsUp { kept = Self.sum(kept, [1]) }
-        return (Self(isNegative: negative, limbs: kept, exponent: exponent + excess), true)
+        var (kept, rest) = division(limbs, scaled([1], by: excess))
+        let half = scaled([5], by: excess - 1)
+        if isLess(half, rest) || (half == rest && (hasRest || (kept.first ?? 0) % 2 == 1)) { kept = sum(kept, [1]) }
+        return Self(isNegative: negative, limbs: kept, exponent: exponent + excess)
     }
 
     /// The largest integer not above `self / divisor`, for a positive divisor.
@@ -160,6 +186,14 @@ struct ExactDecimal: Sendable {
         let value = Self(isNegative: isNegative, limbs: quotient, exponent: 0)
         return isNegative && !remainder.isEmpty ? value - Self(1) : value
     }
+
+    /// Rounds half to even to this many significant digits.
+    func rounded(digits: Int) -> Self {
+        Self.significantDigits(limbs) <= digits ? self : Self.rounded(isNegative, limbs, exponent, digits: digits, hasRest: false)
+    }
+
+    /// The largest integer not above the value.
+    var floored: Self { flooredQuotient(by: Self(1)) }
 
     // MARK: Magnitudes
 
@@ -250,22 +284,86 @@ struct ExactDecimal: Sendable {
         return trimmed(result.map { UInt32($0) })
     }
 
-    private static func division(_ a: [UInt32], _ b: [UInt32]) -> (quotient: [UInt32], remainder: [UInt32]) {
+    /// Long division, limb by limb (Knuth's algorithm D).
+    static func division(_ a: [UInt32], _ b: [UInt32]) -> (quotient: [UInt32], remainder: [UInt32]) {
         if isLess(a, b) { return ([], a) }
-        var quotient = [UInt32](repeating: 0, count: a.count)
-        var remainder: [UInt32] = []
-        for index in a.indices.reversed() {
-            remainder = trimmed([a[index]] + remainder)
-            // The largest digit whose product still fits.
-            var low: UInt32 = 0
-            var high: UInt32 = isLess(remainder, b) ? 0 : 999_999_999
-            while low < high {
-                let middle = low + (high - low + 1) / 2
-                if isLess(remainder, product(b, [middle])) { high = middle - 1 } else { low = middle }
+        if b.count == 1 {
+            var quotient = a, rest: UInt64 = 0
+            for index in a.indices.reversed() {
+                let value = rest * base + UInt64(a[index])
+                quotient[index] = UInt32(value / UInt64(b[0]))
+                rest = value % UInt64(b[0])
             }
-            quotient[index] = low
-            if low > 0 { remainder = difference(remainder, product(b, [low])) }
+            return (trimmed(quotient), rest == 0 ? [] : [UInt32(rest)])
         }
-        return (trimmed(quotient), remainder)
+        // Scaled so that the divisor's first limb is at least half the base,
+        // the guess from two limbs is at most two too large.
+        let scale = UInt32(base / (UInt64(b[b.count - 1]) + 1))
+        let divisor = product(b, [scale])
+        let count = divisor.count
+        var rest = product(a, [scale])
+        rest += Array(repeating: 0, count: a.count + 1 - rest.count)
+        let first = UInt64(divisor[count - 1]), second = UInt64(divisor[count - 2])
+        var quotient = [UInt32](repeating: 0, count: rest.count - count)
+        for index in quotient.indices.reversed() {
+            let leading = UInt64(rest[index + count]) * base + UInt64(rest[index + count - 1])
+            var guess = leading / first, left = leading % first
+            while guess >= base || guess * second > left * base + UInt64(rest[index + count - 2]) {
+                guess -= 1
+                left += first
+                if left >= base { break }
+            }
+            var borrow: Int64 = 0, carry: UInt64 = 0
+            for place in 0..<count {
+                let taken = guess * UInt64(divisor[place]) + carry
+                carry = taken / base
+                let value = Int64(rest[index + place]) - Int64(taken % base) - borrow
+                borrow = value < 0 ? 1 : 0
+                rest[index + place] = UInt32(value + borrow * Int64(base))
+            }
+            let value = Int64(rest[index + count]) - Int64(carry) - borrow
+            rest[index + count] = 0
+            if value < 0 {
+                // The guess was still one too large: add the divisor back.
+                guess -= 1
+                var carry: UInt64 = 0
+                for place in 0..<count {
+                    let total = UInt64(rest[index + place]) + UInt64(divisor[place]) + carry
+                    rest[index + place] = UInt32(total % base)
+                    carry = total / base
+                }
+            }
+            quotient[index] = UInt32(guess)
+        }
+        return (trimmed(quotient), division(trimmed(rest), [scale]).quotient)
+    }
+
+    private static func significantDigits(_ limbs: [UInt32]) -> Int {
+        let digits = digits(limbs)
+        return digits.count - (digits.reversed().firstIndex { $0 != 0 } ?? 0)
+    }
+
+    /// The largest integer whose square isn't above `value`, by Newton's method.
+    private static func integerSquareRoot(_ value: [UInt32]) -> [UInt32] {
+        guard !value.isEmpty else { return [] }
+        // Any start not below the root converges from above; this one is close.
+        let digits = digits(value)
+        let lead = digits.count <= 16 ? digits.count : 16 - digits.count % 2
+        let leading = digits.prefix(lead).reduce(0) { $0 * 10 + UInt64($1) }
+        let start = UInt64((Double(leading).squareRoot() * 1.000001).rounded(.up)) + 1
+        var root = scaled(Self(Int(start)).limbs, by: (digits.count - lead) / 2)
+        while true {
+            let next = division(sum(root, division(value, root).quotient), [2]).quotient
+            guard isLess(next, root) else { return root }
+            root = next
+        }
+    }
+}
+
+extension JSON {
+    /// A computed floating-point number without the last digits, which differ between platforms.
+    package static func number(_ value: Double, digits: Int) throws -> JSON {
+        guard let exact = try ExactDecimal(JSONNumber.fromFiniteDouble(value)) else { preconditionFailure("a Double has few digits") }
+        return exact.rounded(digits: digits).json
     }
 }

@@ -16,6 +16,14 @@ public struct PivotResult: Hashable, Sendable {
         public var isAdditive: Bool?
         /// Whether a division didn't come out even and was rounded.
         public var isRounded: Bool
+
+        package init(name: String, role: Role, unit: String?, isAdditive: Bool?, isRounded: Bool) {
+            self.name = name
+            self.role = role
+            self.unit = unit
+            self.isAdditive = isAdditive
+            self.isRounded = isRounded
+        }
     }
 
     public struct Row: Hashable, Sendable {
@@ -23,14 +31,26 @@ public struct PivotResult: Hashable, Sendable {
         public var values: [JSON?]
         /// Positions in ``PivotSource/rows``, ascending. Empty for a completed combination.
         public var sourceRows: [Int]
+
+        package init(values: [JSON?], sourceRows: [Int]) {
+            self.values = values
+            self.sourceRows = sourceRows
+        }
     }
 
     public var columns: [Column]
     public var rows: [Row]
-    /// Source rows that `filter` removed.
+    /// Rows that `filter` removed. After `unpivot`, one source row is several.
     public var filteredRows: Int
-    /// Source rows outside the declared bins, where the definition drops them.
+    /// Rows outside the declared bins, where the definition drops them.
     public var rowsOutsideBins: Int
+
+    package init(columns: [Column], rows: [Row], filteredRows: Int, rowsOutsideBins: Int) {
+        self.columns = columns
+        self.rows = rows
+        self.filteredRows = filteredRows
+        self.rowsOutsideBins = rowsOutsideBins
+    }
 
     public subscript(row: Int, column: String) -> JSON? {
         columns.firstIndex { $0.name == column }.flatMap { rows[row].values[$0] }
@@ -46,9 +66,32 @@ public struct PivotResult: Hashable, Sendable {
     }
 }
 
+extension PivotSource {
+    /// An evaluated table as the input of another evaluation. What is known
+    /// about its columns stays known. Its rows are the source rows of what
+    /// comes next; ``PivotResult/tracing(through:)`` leads back further.
+    public init(_ result: PivotResult) throws {
+        try self.init(columns: result.columns.map { Column($0.name, unit: $0.unit, isAdditive: $0.isAdditive) },
+                      rows: result.objects())
+    }
+}
+
+extension PivotResult {
+    /// The same table with the source rows of `earlier`, which it was computed from.
+    public func tracing(through earlier: PivotResult) -> PivotResult {
+        var traced = self
+        for index in traced.rows.indices {
+            traced.rows[index].sourceRows = Set(rows[index].sourceRows.flatMap { earlier.rows[$0].sourceRows }).sorted()
+        }
+        return traced
+    }
+}
+
 /// How large an evaluation may get.
 public struct PivotLimits: Hashable, Sendable {
+    /// Before and after `unpivot`.
     public var sourceRows: Int
+    /// Also bounds the cells of a pivoted table.
     public var resultRows: Int
 
     public init(sourceRows: Int = 1_000_000, resultRows: Int = 1_000_000) {
