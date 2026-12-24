@@ -2,7 +2,11 @@
 
 Turns rows into the table a chart or a pivot view needs: filter, bins and calendar periods, dimensions and measures, shares, running totals, ranks, Top-K. Once, exactly, and with the way back to the source rows.
 
-**Status: in development, no release yet.** The JSON form of a definition can still change.
+**Status:** before 1.0. The JSON form of a definition can still change in a minor version, see the [changelog](CHANGELOG.md).
+
+```swift
+.package(url: "https://github.com/ThorFuchs/Swift-Pivot.git", from: "0.1.0")
+```
 
 ## One table, several views
 
@@ -102,5 +106,7 @@ Swift 6.2 or later. The only dependency is [Swift-JSON](https://github.com/ThorF
 ```sh
 swift test
 ```
+
+To release, merge a pull request that changes `VERSION` and adds the section to `CHANGELOG.md`. The workflow *Release* then creates the tag and the GitHub release. Tags are never moved or deleted.
 
 Apache License 2.0.
