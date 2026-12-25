@@ -24,6 +24,7 @@ jobs:
           persist-credentials: false
       - run: swift --version
       - run: swift test
+      - run: swift test --traits SQLite --filter PivotSQLiteTests
 
   apple:
     name: Apple platforms / Xcode 27.2
@@ -37,6 +38,7 @@ jobs:
           persist-credentials: false
       - run: swift --version
       - run: swift test
+      - run: swift test --traits SQLite --filter PivotSQLiteTests
       - name: Build for iOS
         run: >
           xcodebuild build -quiet -scheme Swift-Pivot-Package -destination "generic/platform=iOS Simulator"

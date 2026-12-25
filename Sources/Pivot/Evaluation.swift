@@ -35,6 +35,8 @@ struct Evaluation {
 
     let definition: Definition
     let source: PivotSource
+    /// Set if a database has gathered the source rows.
+    let gathered: GatheredRows?
     let limits: PivotLimits
 
     /// What is known about the source's columns and those that `unpivot` and `derive` add.
@@ -47,9 +49,10 @@ struct Evaluation {
     /// Derived columns with a division that didn't come out even.
     private var roundedColumns: Set<String> = []
 
-    init(definition: Definition, source: PivotSource, limits: PivotLimits) throws {
+    init(definition: Definition, source: PivotSource, gathered: GatheredRows? = nil, limits: PivotLimits) throws {
         self.definition = definition
         self.source = source
+        self.gathered = gathered
         self.limits = limits
         var facts: [String: PivotSource.Column] = [:]
         for column in source.columns {
@@ -74,15 +77,14 @@ struct Evaluation {
         guard source.rows.count <= limits.sourceRows else {
             throw PivotError(.limitExceeded, at: "rows", "The source has more than \(limits.sourceRows) rows.")
         }
-        try checkShape()
-        try checkSourceColumns()
+        try check()
         guard rowCount <= limits.sourceRows else {
             throw PivotError(.limitExceeded, at: "unpivot", "The source has more than \(limits.sourceRows) rows after unpivot.")
         }
         if let unpivot = definition.unpivot { learnFacts(of: unpivot) }
 
         var rows = try filteredRows()
-        let filteredCount = rowCount - rows.count
+        let filteredCount = weight(0..<rowCount) - weight(rows)
         let outside = try derive(&rows)
 
         let isSelection = !definition.select.isEmpty
@@ -103,6 +105,11 @@ struct Evaluation {
     }
 
     // MARK: Checks
+
+    func check() throws {
+        try checkShape()
+        try checkSourceColumns()
+    }
 
     func checkShape() throws {
         let d = definition
@@ -316,7 +323,8 @@ struct Evaluation {
     func checkSourceColumns() throws {
         var present = Set(facts.keys)
         for row in source.rows { for member in row { present.insert(member.key.string) } }
-        let isEmpty = source.rows.isEmpty
+        if let gathered { present.formUnion(gathered.columnNames) }
+        let isEmpty = source.rows.isEmpty && gathered == nil
         func check(_ column: String, _ path: String) throws {
             if !present.contains(column), !isEmpty {
                 throw PivotError(.unknownColumn, at: path, "The source has no column \(column).")
@@ -366,6 +374,13 @@ struct Evaluation {
     /// How many rows there are for the steps up to `groupBy`. After `unpivot`
     /// they are more than the source's: `columns.count` for each.
     var rowCount: Int { source.rows.count * (definition.unpivot?.columns.count ?? 1) }
+
+    /// How many rows of the database a row stands for.
+    func weight(_ row: Int) -> Int { gathered?.counts[origin(row)] ?? 1 }
+
+    func weight(_ rows: some Collection<Int>) -> Int {
+        gathered == nil ? rows.count : rows.reduce(0) { $0 + weight($1) }
+    }
 
     /// The source row behind a row.
     func origin(_ row: Int) -> Int { row / (definition.unpivot?.columns.count ?? 1) }
@@ -451,7 +466,7 @@ struct Evaluation {
             }
         }
         if !outside.isEmpty { rows.removeAll { outside.contains($0) } }
-        return outside.count
+        return weight(outside)
     }
 
     private func inputs(of derivation: Definition.Derivation) -> [String] {
@@ -623,9 +638,10 @@ struct Evaluation {
     func measure(_ index: Int, _ rows: [Int]) throws -> (value: JSON?, isRounded: Bool) {
         let measure = definition.measures[index]
         let path = "measures[\(index)]"
-        guard let column = measure.column else { return (.number(JSONNumber(integer: rows.count)), false) }
+        guard let column = measure.column else { return (.number(JSONNumber(integer: weight(rows))), false) }
 
         let empty = measure.empty.map { JSON.number($0) }
+        if let summaries = gathered?.summaries[index] { return try combine(rows.map { summaries[$0] }, for: measure, at: path) }
         func number(_ value: JSON, _ column: String, _ row: Int) throws -> ExactDecimal {
             guard let number = value.numberValue else {
                 throw PivotError(.wrongType, at: path, row: origin(row), "\(measure.operation.name) needs numbers, \(column) is \(value).")
@@ -638,7 +654,7 @@ struct Evaluation {
         }
         switch measure.operation {
         case .count:
-            return (values.isEmpty ? empty ?? .number(JSONNumber(integer: 0)) : .number(JSONNumber(integer: values.count)), false)
+            return (values.isEmpty ? empty ?? .number(JSONNumber(integer: 0)) : .number(JSONNumber(integer: weight(values.map(\.1)))), false)
         case .countDistinct:
             return (values.isEmpty ? empty ?? .number(JSONNumber(integer: 0))
                 : .number(JSONNumber(integer: Set(values.map(\.0)).count)), false)
@@ -662,7 +678,7 @@ struct Evaluation {
                 guard let share = cell.json, cell.hasValue else {
                     throw PivotError(.wrongType, at: "\(path).weight", row: origin(row), "A value of \(column) has no weight.")
                 }
-                let factor = try number(share, weight, row)
+                let factor = try number(share, weight, row) * ExactDecimal(self.weight(row))
                 guard !factor.isNegative else {
                     throw PivotError(.outsideDomain, at: "\(path).weight", row: origin(row), "The weight \(share) is negative.")
                 }
@@ -674,21 +690,22 @@ struct Evaluation {
             return (mean.value.json, mean.isRounded)
         default:
             let numbers = try values.map { try number($0, column, $1) }
-            guard let result = summary(measure.operation, of: numbers) else { return (empty, false) }
+            let counts = gathered == nil ? nil : values.map { weight($1) }
+            guard let result = summary(measure.operation, of: Numbers(numbers, counts: counts)) else { return (empty, false) }
             return (result.value.json, result.isRounded)
         }
     }
 
     /// The operations that need nothing but numbers; nil without a result.
-    private func summary(_ operation: Definition.Measure.Operation, of values: [ExactDecimal])
+    private func summary(_ operation: Definition.Measure.Operation, of values: Numbers)
         -> (value: ExactDecimal, isRounded: Bool)? {
         guard !values.isEmpty else { return nil }
         switch operation {
         case .sum: return (values.total, false)
         case .mean: return values.total.divided(by: ExactDecimal(values.count), digits: definition.digits)
-        case .median: return (values.sorted(by: <).quantile(ExactDecimal.half, .linear), false)
+        case .median: return (values.sorted().quantile(ExactDecimal.half, .linear), false)
         case .quantile(let probability, let method):
-            return (values.sorted(by: <).quantile(ExactDecimal(probability)!, method), false)
+            return (values.sorted().quantile(ExactDecimal(probability)!, method), false)
         case .variance(let spread):
             guard let ratio = values.variance(spread) else { return nil }
             return ratio.numerator.divided(by: ratio.denominator, digits: definition.digits)
@@ -696,15 +713,15 @@ struct Evaluation {
             guard let ratio = values.variance(spread) else { return nil }
             return ratio.numerator.squareRoot(over: ratio.denominator, digits: definition.digits)
         case .lowerWhisker(let reach, let method), .upperWhisker(let reach, let method):
-            let sorted = values.sorted(by: <)
+            let sorted = values.sorted()
             let (first, third) = (sorted.quantile(ExactDecimal(25, exponent: -2), method), sorted.quantile(ExactDecimal(75, exponent: -2), method))
             let distance = (third - first) * ExactDecimal(reach)!
             if case .lowerWhisker = operation {
                 let fence = first - distance
-                return sorted.first { !($0 < fence) }.map { ($0, false) }
+                return sorted.first(from: fence).map { ($0, false) }
             }
             let fence = third + distance
-            return sorted.last { !(fence < $0) }.map { ($0, false) }
+            return sorted.last(upTo: fence).map { ($0, false) }
         case .count, .countDistinct, .min, .max: preconditionFailure("measured by the caller")
         }
     }
