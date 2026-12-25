@@ -259,12 +259,34 @@ struct DefinitionTests {
         #expect(try PivotDefinition(json: definition.json) == definition)
     }
 
+    /// Every form of every step, so that nothing is lost between Swift and JSON.
+    static let steps = [
+        #"{"version": 1, "unpivot": {"columns": ["a", {"column": "b", "as": 1}], "name": "n", "value": "v"}, "filter": [{"any": [{"column": "n", "op": "equals", "value": "a"}, {"all": [{"not": {"column": "v", "op": "missing"}}]}]}], "select": ["n"], "output": ["n", {"column": "n", "as": "m"}]}"#,
+        #"{"version": 1, "derive": [{"as": "p", "op": "multiply", "column": "a", "with": "b"}, {"as": "q", "op": "subtract", "column": "a", "with": 1.5}, {"as": "h", "op": "date-part", "column": "d", "part": "month-of-year"}], "select": ["p"]}"#,
+        #"{"version": 1, "measures": [{"as": "a", "op": "median", "column": "v"}, {"as": "b", "op": "quantile", "column": "v", "probability": 0.9, "method": "weibull-r6"}, {"as": "c", "op": "standard-deviation", "column": "v", "of": "sample"}, {"as": "d", "op": "variance", "column": "v", "of": "population"}, {"as": "e", "op": "lower-whisker", "column": "v", "reach": 1.5, "method": "linear-r7"}, {"as": "f", "op": "upper-whisker", "column": "v", "reach": 1.5, "method": "inverse-cdf-r1"}, {"as": "g", "op": "mean", "column": "v", "weight": "w"}]}"#,
+        #"{"version": 1, "select": ["g", "t", "v"], "pivot": {"rows": ["g"], "column": "t", "value": "v", "values": ["x", {"value": 2025, "as": "before"}]}, "expand": {"by": "x", "position": "p", "within": [], "grid": {"columns": 10, "row": "r", "column": "c"}}}"#,
+        #"{"version": 1, "select": ["g", "t", "v"], "calculate": [{"as": "a", "op": "ratio", "column": "v", "to": "first", "within": ["g"], "order": ["t"]}, {"as": "b", "op": "ratio", "column": "v", "to": {"row": {"column": "t", "op": "equals", "value": 0}}}, {"as": "c", "op": "difference", "column": "v", "to": {"previous": 12}, "order": ["t"]}, {"as": "d", "op": "difference", "column": "v", "to": {"column": "t"}}, {"as": "e", "op": "difference", "column": "v", "order": ["t"]}, {"as": "f", "op": "ratio", "column": "v", "to": "previous", "order": ["t"]}]}"#,
+        #"{"version": 1, "select": ["g", "t", "v"], "calculate": [{"as": "a", "op": "window", "column": "v", "function": "median", "preceding": 3, "following": 3, "partial": true, "order": ["t"]}, {"as": "b", "op": "normalize", "column": "v", "method": "min-max"}, {"as": "c", "op": "normalize", "column": "v", "method": "largest"}, {"as": "d", "op": "normalize", "column": "v", "method": "z-score", "of": "population"}, {"as": "e", "op": "normalize", "column": "v", "method": "domains", "domains": [{"for": ["x"], "zero": 10, "one": 0}], "within": ["g"]}, {"as": "f", "op": "allocate", "column": "v", "units": 100}, {"as": "h", "op": "allocate", "column": "v", "unitSize": 5, "rounding": "nearest"}]}"#,
+        #"{"version": 1, "select": ["g", "t", "v"], "sequence": {"column": "v", "within": ["g"], "order": ["t"], "step": 2, "reversal": 2, "start": 10, "index": "i", "open": "o", "close": "c"}}"#,
+    ]
+
+    @Test(arguments: steps) func everyStepSurvivesJSON(text: String) throws {
+        let json = try JSON.parse(text)
+        #expect(try PivotDefinition(json: json).json == json)
+    }
+
     @Test(arguments: [
         (#"{"version": 2, "groupBy": ["region"]}"#, "version"),
         (#"{"version": 1, "groupby": ["region"]}"#, "groupby"),
-        (#"{"version": 1, "measures": [{"as": "m", "op": "median", "column": "amount"}]}"#, "measures[0].op"),
+        (#"{"version": 1, "measures": [{"as": "m", "op": "mode", "column": "amount"}]}"#, "measures[0].op"),
         (#"{"version": 1, "measures": [{"as": "m", "op": "count", "colum": "amount"}]}"#, "measures[0].colum"),
         (#"{"version": 1, "derive": [{"as": "b", "op": "bin", "column": "amount", "edges": [0, "1"]}]}"#, "derive[0].edges[1]"),
+        (#"{"version": 1, "measures": [{"as": "m", "op": "quantile", "column": "amount", "probability": 0.5}]}"#, "measures[0].method"),
+        (#"{"version": 1, "measures": [{"as": "m", "op": "variance", "column": "amount"}]}"#, "measures[0].of"),
+        (#"{"version": 1, "filter": [{"any": [{"column": "region", "op": "is"}]}], "select": ["region"]}"#, "filter[0].any[0].op"),
+        (#"{"version": 1, "filter": [{"any": [], "column": "region"}], "select": ["region"]}"#, "filter[0].column"),
+        (#"{"version": 1, "select": ["amount"], "calculate": [{"as": "r", "op": "ratio", "column": "amount"}]}"#, "calculate[0].to"),
+        (#"{"version": 1, "select": ["amount"], "calculate": [{"as": "r", "op": "allocate", "column": "amount", "unitSize": 1}]}"#, "calculate[0].rounding"),
     ]) func malformedDefinitionsNameTheSpot(definition: String, path: String) {
         expectFailure(.malformedDefinition, at: path, definition)
     }

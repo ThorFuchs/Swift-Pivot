@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.2.0
+
+Definitions of 0.1.0 can still be read. One gives a different result: `complete` for a `date-part` now lists every period from the first to the last in order, not only those that occur.
+
+**New steps**
+
+- `unpivot` and `pivot` turn columns into rows and back.
+- `sequence` replaces rows by the equal steps in which a value moved.
+- `expand` repeats rows, also on a grid. `output` chooses, orders and renames columns.
+- `filter` and `having` join conditions by `any`, `all` and `not`.
+- `derive` adds, subtracts, multiplies and divides columns, and knows `month-of-year`, `weekday` and `hour`.
+- Measures: `median`, `quantile`, `variance`, `standard-deviation`, `lower-whisker`, `upper-whisker`, and a `weight` for `mean`.
+- `calculate`: `ratio`, `window`, `normalize`, `allocate`. `difference` can compare with the first row, a chosen row, several rows back or another column.
+
+**New module `PivotStatistics`**
+
+Kernel densities, intervals, linear regression, matched quantiles, correlation and seeded sampling, each with a named method and checked against SciPy.
+
+**Also**
+
+- `PivotSource(result)` and `PivotResult.tracing(through:)` chain evaluations without losing the source rows.
+- Divisions of long numbers are many times faster.
+- `isRounded` now also says so when a column was computed from a rounded one.
+
+**For Swift code**
+
+- `Condition` is an enum. `Condition("a", .isEqual(1))` works as before, its members `column` and `test` are gone.
+- `Measure.Operation` and `Calculation.Operation` have no `rawValue` and no `allCases` any more, use `name`. `.difference` is now `.difference(to: .previous())`.
+- `PivotError.Code` has the new case `tooFewValues`.
+
 ## 0.1.0
 
 First release.

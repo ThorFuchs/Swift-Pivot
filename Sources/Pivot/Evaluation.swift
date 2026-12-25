@@ -13,7 +13,7 @@ extension PivotDefinition {
 }
 
 /// A cell while evaluating: a value, a bin, or nothing.
-private enum Cell: Hashable {
+enum Cell: Hashable {
     case value(JSON)
     /// The bin's position. Its edges are computed for the result.
     case bin(Int)
@@ -25,22 +25,27 @@ private enum Cell: Hashable {
     var hasValue: Bool { self != .missing && self != .value(.null) }
 }
 
-private struct Group {
+struct Group {
     var cells: [Cell]
     var rows: [Int]
 }
 
-private struct Evaluation {
+struct Evaluation {
     typealias Definition = PivotDefinition
 
     let definition: Definition
     let source: PivotSource
     let limits: PivotLimits
 
-    private let facts: [String: PivotSource.Column]
-    private let bins: [String: BinScale]
-    /// Values of the derived columns per source row.
+    /// What is known about the source's columns and those that `unpivot` and `derive` add.
+    private(set) var facts: [String: PivotSource.Column]
+    let bins: [String: BinScale]
+    /// Calendar periods by the name of their derived column.
+    let periods: [String: Definition.DatePart]
+    /// Values of the derived columns per row.
     private var derived: [String: [Cell]] = [:]
+    /// Derived columns with a division that didn't come out even.
+    private var roundedColumns: Set<String> = []
 
     init(definition: Definition, source: PivotSource, limits: PivotLimits) throws {
         self.definition = definition
@@ -54,12 +59,15 @@ private struct Evaluation {
         }
         self.facts = facts
         var bins: [String: BinScale] = [:]
+        var periods: [String: Definition.DatePart] = [:]
         for (index, derivation) in definition.derive.enumerated() {
             if case .bin(let declared) = derivation.operation {
                 bins[derivation.name] = try BinScale(declared, at: "derive[\(index)]")
             }
+            if case .datePart(let part) = derivation.operation { periods[derivation.name] = part }
         }
         self.bins = bins
+        self.periods = periods
     }
 
     mutating func run() throws -> PivotResult {
@@ -68,14 +76,19 @@ private struct Evaluation {
         }
         try checkShape()
         try checkSourceColumns()
+        guard rowCount <= limits.sourceRows else {
+            throw PivotError(.limitExceeded, at: "unpivot", "The source has more than \(limits.sourceRows) rows after unpivot.")
+        }
+        if let unpivot = definition.unpivot { learnFacts(of: unpivot) }
 
         var rows = try filteredRows()
-        let filteredCount = source.rows.count - rows.count
+        let filteredCount = rowCount - rows.count
         let outside = try derive(&rows)
 
         let isSelection = !definition.select.isEmpty
         var table = isSelection ? select(rows) : try group(rows)
         try complete(&table)
+        if let step = definition.pivot { try pivot(step, &table) }
         for index in definition.calculate.indices { try calculate(index, in: &table) }
         try filterGroups(&table)
         if let kept = table.topMembers, let column = definition.top?.column {
@@ -84,12 +97,14 @@ private struct Evaluation {
         }
         try sort(&table)
         if let limit = definition.limit { table.groups = Array(table.groups.prefix(limit)) }
+        if let step = definition.sequence { try sequence(step, &table) }
+        if let step = definition.expand { try expand(step, &table) }
         return try result(table, filtered: filteredCount, outside: outside)
     }
 
     // MARK: Checks
 
-    private func checkShape() throws {
+    func checkShape() throws {
         let d = definition
         if !d.select.isEmpty, !d.groupBy.isEmpty || !d.measures.isEmpty || !d.complete.isEmpty || d.top != nil {
             throw PivotError(.contradiction, at: "select",
@@ -107,6 +122,8 @@ private struct Evaluation {
                 throw PivotError(.contradiction, at: "limit", "A limit needs sort, otherwise the cut is arbitrary.")
             }
         }
+        for (index, condition) in d.filter.enumerated() { try check(condition, at: "filter[\(index)]") }
+        for (index, condition) in d.having.enumerated() { try check(condition, at: "having[\(index)]") }
         var names: Set<String> = []
         func claim(_ name: String, _ path: String) throws {
             guard names.insert(name).inserted else {
@@ -123,19 +140,34 @@ private struct Evaluation {
         }
         for (index, measure) in d.measures.enumerated() {
             try claim(measure.name, "measures[\(index)].as")
-            if measure.operation != .count, measure.column == nil {
-                throw PivotError(.contradiction, at: "measures[\(index)]", "\(measure.operation.rawValue) needs a column.")
+            try check(measure, at: "measures[\(index)]")
+        }
+        if let unpivot = d.unpivot { try check(unpivot) }
+        if let pivot = d.pivot {
+            guard !pivot.rows.contains(pivot.column), !pivot.rows.contains(pivot.value), pivot.column != pivot.value else {
+                throw PivotError(.contradiction, at: "pivot", "rows, column and value have to be different columns.")
             }
-            if measure.operation == .sum, let column = measure.column, facts[column]?.isAdditive == false {
-                throw PivotError(.notAdditive, at: "measures[\(index)]",
-                                 "The values of \(column) are declared not to add up, so their sum means nothing.")
+            if bins[pivot.column] != nil {
+                throw PivotError(.contradiction, at: "pivot.column", "Bins can't become columns.")
+            }
+            // Only these columns are left for the later steps.
+            names = []
+            for (index, name) in pivot.rows.enumerated() {
+                for output in outputNames(name) { try claim(output, "pivot.rows[\(index)]") }
+            }
+            if let headings = pivot.headings {
+                guard !headings.isEmpty, Set(headings.map(\.value)).count == headings.count else {
+                    throw PivotError(.contradiction, at: "pivot.values", "Every value has to be listed once.")
+                }
+                for (index, heading) in headings.enumerated() { try claim(heading.name, "pivot.values[\(index)]") }
+            }
+            if let top = d.top, !pivot.rows.contains(top.column) {
+                throw PivotError(.contradiction, at: "pivot.rows", "\(top.column) has to stay for top.")
             }
         }
         for (index, calculation) in d.calculate.enumerated() {
             try claim(calculation.name, "calculate[\(index)].as")
-            if [.cumulative, .difference].contains(calculation.operation), calculation.order.isEmpty {
-                throw PivotError(.contradiction, at: "calculate[\(index)]", "\(calculation.operation.rawValue) needs an order.")
-            }
+            try check(calculation, at: "calculate[\(index)]")
         }
         for (index, completion) in d.complete.enumerated() {
             guard d.groupBy.contains(completion.column) else {
@@ -160,20 +192,128 @@ private struct Evaluation {
                 if bins[top.column] != nil {
                     throw PivotError(.contradiction, at: "top.others", "Bins are ordered and can't be gathered under a label.")
                 }
-                if d.complete.contains(where: { $0.column == top.column && $0.values != nil }) {
+                if d.complete.contains(where: { $0.column == top.column && ($0.values != nil || periods[top.column] != nil) }) {
                     throw PivotError(.contradiction, at: "top.others", "The domain of \(top.column) is declared in complete.")
                 }
             }
         }
+        if let sequence = d.sequence {
+            guard !sequence.step.isZero, !sequence.step.isNegative else {
+                throw PivotError(.contradiction, at: "sequence.step", "The step has to be positive.")
+            }
+            guard sequence.reversal > 0 else {
+                throw PivotError(.contradiction, at: "sequence.reversal", "It takes at least one step to turn around.")
+            }
+            guard !sequence.order.isEmpty else {
+                throw PivotError(.contradiction, at: "sequence", "sequence needs an order.")
+            }
+        }
+        if let grid = d.expand?.grid, grid.columns < 1 {
+            throw PivotError(.contradiction, at: "expand.grid.columns", "The grid needs at least one column.")
+        }
     }
 
-    private func outputNames(_ column: String) -> [String] {
+    private func check(_ unpivot: Definition.Unpivot) throws {
+        guard !unpivot.columns.isEmpty else {
+            throw PivotError(.contradiction, at: "unpivot.columns", "Name at least one column.")
+        }
+        guard Set(unpivot.columns.map(\.column)).count == unpivot.columns.count else {
+            throw PivotError(.contradiction, at: "unpivot.columns", "A column is listed twice.")
+        }
+        guard Set(unpivot.columns.map(\.label)).count == unpivot.columns.count else {
+            throw PivotError(.contradiction, at: "unpivot.columns", "Two columns have the same label.")
+        }
+        guard unpivot.name != unpivot.value else {
+            throw PivotError(.duplicateColumn, at: "unpivot", "name and value have to be different columns.")
+        }
+    }
+
+    private func check(_ measure: Definition.Measure, at path: String) throws {
+        let name = measure.operation.name
+        if measure.operation != .count, measure.column == nil {
+            throw PivotError(.contradiction, at: path, "\(name) needs a column.")
+        }
+        if measure.weight != nil, measure.operation != .mean {
+            throw PivotError(.contradiction, at: "\(path).weight", "Only a mean has weights.")
+        }
+        switch measure.operation {
+        case .quantile(let probability, _):
+            _ = try exact(probability, "\(path).probability", nil)
+            guard !probability.isNegative, probability <= JSONNumber(integer: 1) else {
+                throw PivotError(.contradiction, at: "\(path).probability", "The probability has to be between 0 and 1.")
+            }
+        case .lowerWhisker(let reach, _), .upperWhisker(let reach, _):
+            _ = try exact(reach, "\(path).reach", nil)
+            guard !reach.isNegative else {
+                throw PivotError(.contradiction, at: "\(path).reach", "The reach can't be negative.")
+            }
+        default: break
+        }
+    }
+
+    private func check(_ calculation: Definition.Calculation, at path: String) throws {
+        var needsOrder = false
+        switch calculation.operation {
+        case .cumulative: needsOrder = true
+        case .difference(let reference), .ratio(let reference):
+            switch reference {
+            case .previous(let count):
+                needsOrder = true
+                guard count > 0 else { throw PivotError(.contradiction, at: "\(path).to", "previous has to be positive.") }
+            case .first: needsOrder = true
+            case .row(let condition): try check(condition, at: "\(path).to.row")
+            case .column: break
+            }
+        case .window(let window):
+            needsOrder = true
+            guard window.preceding >= 0, window.following >= 0, window.preceding < limits.resultRows,
+                  window.following < limits.resultRows else {
+                throw PivotError(.contradiction, at: path, "preceding and following can't be negative or beyond the limit.")
+            }
+        case .normalize(.domains(let domains)):
+            for (index, domain) in domains.enumerated() {
+                guard domain.partition.count == calculation.within.count else {
+                    throw PivotError(.contradiction, at: "\(path).domains[\(index)].for", "It needs one value per column of within.")
+                }
+                guard domain.zero != domain.one else {
+                    throw PivotError(.contradiction, at: "\(path).domains[\(index)]", "The domain is empty.")
+                }
+            }
+            guard Set(domains.map(\.partition)).count == domains.count else {
+                throw PivotError(.contradiction, at: "\(path).domains", "A partition has two domains.")
+            }
+        case .allocate(.units(let units)):
+            guard units > 0 else { throw PivotError(.contradiction, at: "\(path).units", "There has to be a unit to allocate.") }
+        case .allocate(.unitSize(let size, _)):
+            guard !size.isZero, !size.isNegative else {
+                throw PivotError(.contradiction, at: "\(path).unitSize", "The size of a unit has to be positive.")
+            }
+        case .share, .rank, .normalize: break
+        }
+        if needsOrder, calculation.order.isEmpty {
+            throw PivotError(.contradiction, at: path, "\(calculation.operation.name) needs an order.")
+        }
+    }
+
+    /// An empty `any` or `all` is a mistake rather than a way to say never or always.
+    private func check(_ condition: Definition.Condition, at path: String) throws {
+        switch condition {
+        case .column: break
+        case .not(let inner): try check(inner, at: "\(path).not")
+        case .any(let list), .all(let list):
+            let name = if case .any = condition { "any" } else { "all" }
+            guard !list.isEmpty else { throw PivotError(.contradiction, at: "\(path).\(name)", "Name at least one condition.") }
+            for (index, inner) in list.enumerated() { try check(inner, at: "\(path).\(name)[\(index)]") }
+        }
+    }
+
+    func outputNames(_ column: String) -> [String] {
         guard let scale = bins[column] else { return [column] }
         return [scale.declared.lowerName ?? "\(column).lower", scale.declared.upperName ?? "\(column).upper"]
     }
 
     /// A misspelt column would otherwise look like missing values.
-    private func checkSourceColumns() throws {
+    func checkSourceColumns() throws {
         var present = Set(facts.keys)
         for row in source.rows { for member in row { present.insert(member.key.string) } }
         let isEmpty = source.rows.isEmpty
@@ -183,9 +323,27 @@ private struct Evaluation {
             }
         }
         let d = definition
-        for (index, condition) in d.filter.enumerated() { try check(condition.column, "filter[\(index)].column") }
+        if let unpivot = d.unpivot {
+            for (index, listed) in unpivot.columns.enumerated() { try check(listed.column, "unpivot.columns[\(index)]") }
+            present.subtract(unpivot.columns.map(\.column))
+            for (name, path) in [(unpivot.name, "unpivot.name"), (unpivot.value, "unpivot.value")] {
+                guard present.insert(name).inserted else {
+                    throw PivotError(.duplicateColumn, at: path, "Column \(name) already exists.")
+                }
+            }
+        }
+        func check(_ condition: Definition.Condition, _ path: String) throws {
+            switch condition {
+            case .column(let column, _): try check(column, "\(path).column")
+            case .not(let inner): try check(inner, "\(path).not")
+            case .any(let list): for (index, inner) in list.enumerated() { try check(inner, "\(path).any[\(index)]") }
+            case .all(let list): for (index, inner) in list.enumerated() { try check(inner, "\(path).all[\(index)]") }
+            }
+        }
+        for (index, condition) in d.filter.enumerated() { try check(condition, "filter[\(index)]") }
         for (index, derivation) in d.derive.enumerated() {
             try check(derivation.column, "derive[\(index)].column")
+            if case .arithmetic(_, .column(let other)) = derivation.operation { try check(other, "derive[\(index)].with") }
             guard present.insert(derivation.name).inserted else {
                 throw PivotError(.duplicateColumn, at: "derive[\(index)].as", "Column \(derivation.name) already exists.")
             }
@@ -193,28 +351,52 @@ private struct Evaluation {
         for (index, name) in d.groupBy.enumerated() { try check(name, "groupBy[\(index)]") }
         for (index, name) in d.select.enumerated() { try check(name, "select[\(index)]") }
         for (index, measure) in d.measures.enumerated() {
-            guard let column = measure.column else { continue }
-            try check(column, "measures[\(index)].column")
-            if bins[column] != nil {
-                throw PivotError(.wrongType, at: "measures[\(index)].column", "\(column) is a bin and can't be measured.")
+            for (column, member) in [(measure.column, "column"), (measure.weight, "weight")] {
+                guard let column else { continue }
+                try check(column, "measures[\(index)].\(member)")
+                if bins[column] != nil {
+                    throw PivotError(.wrongType, at: "measures[\(index)].\(member)", "\(column) is a bin and can't be measured.")
+                }
             }
         }
     }
 
     // MARK: Source rows
 
-    private func cell(_ column: String, _ row: Int) -> Cell {
+    /// How many rows there are for the steps up to `groupBy`. After `unpivot`
+    /// they are more than the source's: `columns.count` for each.
+    var rowCount: Int { source.rows.count * (definition.unpivot?.columns.count ?? 1) }
+
+    /// The source row behind a row.
+    func origin(_ row: Int) -> Int { row / (definition.unpivot?.columns.count ?? 1) }
+
+    func cell(_ column: String, _ row: Int) -> Cell {
         if let values = derived[column] { return values[row] }
-        return source.rows[row][column].map { .value($0) } ?? .missing
+        guard let unpivot = definition.unpivot else { return source.rows[row][column].map { .value($0) } ?? .missing }
+        let listed = unpivot.columns[row % unpivot.columns.count]
+        if column == unpivot.name { return .value(listed.label) }
+        return source.rows[origin(row)][column == unpivot.value ? listed.column : column].map { .value($0) } ?? .missing
     }
 
-    private func filteredRows() throws -> [Int] {
-        guard !definition.filter.isEmpty else { return Array(source.rows.indices) }
+    /// Values of different units don't add up; otherwise the new column has what its columns share.
+    private mutating func learnFacts(of unpivot: Definition.Unpivot) {
+        let known = unpivot.columns.map { facts[$0.column] }
+        let units = Set(known.map { $0?.unit })
+        let additivity = Set(known.map { $0?.isAdditive })
+        for listed in unpivot.columns { facts[listed.column] = nil }
+        facts[unpivot.name] = nil
+        facts[unpivot.value] = PivotSource.Column(
+            unpivot.value, unit: units.count == 1 ? units.first! : nil,
+            isAdditive: units.count > 1 || additivity.contains(false) ? false : additivity.count == 1 ? additivity.first! : nil)
+    }
+
+    func filteredRows() throws -> [Int] {
+        guard !definition.filter.isEmpty else { return Array(0..<rowCount) }
         var kept: [Int] = []
-        for row in source.rows.indices {
+        for row in 0..<rowCount {
             try checkpoint(row)
             let passes = try definition.filter.enumerated().allSatisfy { index, condition in
-                try Self.meets(cell(condition.column, row), condition.test, at: "filter[\(index)]", row: row)
+                try Self.meets(condition, at: "filter[\(index)]", row: origin(row)) { column, _ in cell(column, row) }
             }
             if passes { kept.append(row) }
         }
@@ -225,7 +407,7 @@ private struct Evaluation {
         var outside: Set<Int> = []
         for (index, derivation) in definition.derive.enumerated() {
             let path = "derive[\(index)]"
-            var values = [Cell](repeating: .missing, count: source.rows.count)
+            var values = [Cell](repeating: .missing, count: rowCount)
             for row in rows where !outside.contains(row) {
                 try checkpoint(row)
                 let input = cell(derivation.column, row)
@@ -237,31 +419,98 @@ private struct Evaluation {
                 switch derivation.operation {
                 case .bin(let declared):
                     guard let number = value.numberValue else {
-                        throw PivotError(.wrongType, at: path, row: row, "\(derivation.column) has to be a number to be binned.")
+                        throw PivotError(.wrongType, at: path, row: origin(row), "\(derivation.column) has to be a number to be binned.")
                     }
-                    if let position = try bins[derivation.name]!.position(of: exact(number, path, row), at: path, row: row) {
+                    let exact = try exact(number, path, origin(row))
+                    if let position = try bins[derivation.name]!.position(of: exact, at: path, row: origin(row)) {
                         values[row] = .bin(position)
                     } else if declared.outside == .drop {
                         outside.insert(row)
                     } else {
-                        throw PivotError(.outsideDomain, at: path, row: row, "\(number) lies outside the declared bins.")
+                        throw PivotError(.outsideDomain, at: path, row: origin(row), "\(number) lies outside the declared bins.")
                     }
                 case .datePart(let part):
                     guard let text = value.stringValue, let date = CalendarDate(text) else {
-                        throw PivotError(.invalidDate, at: path, row: row, "\(value) isn't an ISO 8601 date such as 2026-01-31.")
+                        throw PivotError(.invalidDate, at: path, row: origin(row),
+                                         "\(value) isn't an ISO 8601 date such as 2026-01-31.")
                     }
-                    values[row] = .value(.string(date.text(part)))
+                    guard let period = date.value(part) else {
+                        throw PivotError(.invalidDate, at: path, row: origin(row), "\(value) has no time to take the hour from.")
+                    }
+                    values[row] = .value(period)
+                case .arithmetic(let arithmetic, let operand):
+                    let result = try combine(value, arithmetic, operand, of: derivation.column, row, at: path)
+                    values[row] = result.map { .value($0.value.json) } ?? .missing
+                    if result?.isRounded == true { roundedColumns.insert(derivation.name) }
                 }
             }
             derived[derivation.name] = values
+            facts[derivation.name] = try fact(of: derivation, at: path)
+            for column in inputs(of: derivation) where roundedColumns.contains(column) {
+                if case .arithmetic = derivation.operation { roundedColumns.insert(derivation.name) }
+            }
         }
         if !outside.isEmpty { rows.removeAll { outside.contains($0) } }
         return outside.count
     }
 
+    private func inputs(of derivation: Definition.Derivation) -> [String] {
+        if case .arithmetic(_, .column(let other)) = derivation.operation { return [derivation.column, other] }
+        return [derivation.column]
+    }
+
+    private func combine(_ value: JSON, _ arithmetic: Definition.Derivation.Arithmetic, _ operand: Definition.Derivation.Operand,
+                         of column: String, _ row: Int, at path: String) throws -> (value: ExactDecimal, isRounded: Bool)? {
+        func number(_ value: JSON, _ column: String) throws -> ExactDecimal {
+            guard let number = value.numberValue else {
+                throw PivotError(.wrongType, at: path, row: origin(row), "\(arithmetic.rawValue) needs numbers, \(column) is \(value).")
+            }
+            return try exact(number, path, origin(row))
+        }
+        let a = try number(value, column)
+        let b: ExactDecimal
+        switch operand {
+        case .constant(let constant): b = try exact(constant, path, nil)
+        case .column(let other):
+            let cell = cell(other, row)
+            if case .bin = cell { throw PivotError(.wrongType, at: path, "\(other) is a bin.") }
+            guard let value = cell.json, cell.hasValue else { return nil }
+            b = try number(value, other)
+        }
+        switch arithmetic {
+        case .add: return (a + b, false)
+        case .subtract: return (a - b, false)
+        case .multiply: return (a * b, false)
+        case .divide: return b.isZero ? nil : a.divided(by: b, digits: definition.digits)
+        }
+    }
+
+    /// What follows about a derived column from the ones it is made of.
+    private func fact(of derivation: Definition.Derivation, at path: String) throws -> PivotSource.Column {
+        let input = facts[derivation.column]
+        var fact = PivotSource.Column(derivation.name)
+        switch derivation.operation {
+        case .bin: fact.unit = input?.unit
+        case .datePart: break
+        case .arithmetic(let arithmetic, .constant):
+            // Multiplying can convert a unit, so it isn't kept.
+            if [.add, .subtract].contains(arithmetic) { fact.unit = input?.unit }
+            fact.isAdditive = input?.isAdditive
+        case .arithmetic(let arithmetic, .column(let name)):
+            guard [.add, .subtract].contains(arithmetic) else { break }
+            let other = facts[name]
+            if let unit = input?.unit, let otherUnit = other?.unit, unit != otherUnit {
+                throw PivotError(.contradiction, at: path, "\(derivation.column) is in \(unit) and \(name) in \(otherUnit).")
+            }
+            fact.unit = input?.unit == other?.unit ? input?.unit : nil
+            fact.isAdditive = input?.isAdditive == other?.isAdditive ? input?.isAdditive : nil
+        }
+        return fact
+    }
+
     // MARK: Groups
 
-    private struct Table {
+    struct Table {
         var columns: [PivotResult.Column]
         var groups: [Group]
         /// The members `top` keeps, applied after `calculate`.
@@ -270,23 +519,18 @@ private struct Evaluation {
         func position(_ name: String) -> Int? { columns.firstIndex { $0.name == name } }
     }
 
-    private func select(_ rows: [Int]) -> Table {
+    func select(_ rows: [Int]) -> Table {
         Table(columns: definition.select.map { name in
             let isMeasure = rows.contains { cell(name, $0).json?.numberValue != nil }
             return PivotResult.Column(name: name, role: isMeasure ? .measure : .dimension, unit: unit(name),
-                                      isAdditive: isMeasure ? facts[name]?.isAdditive : false, isRounded: false)
+                                      isAdditive: isMeasure ? facts[name]?.isAdditive : false,
+                                      isRounded: isMeasure && roundedColumns.contains(name))
         }, groups: rows.map { row in Group(cells: definition.select.map { cell($0, row) }, rows: [row]) })
     }
 
-    private func unit(_ column: String) -> String? {
-        if let unit = facts[column]?.unit { return unit }
-        guard let derivation = definition.derive.first(where: { $0.name == column }), case .bin = derivation.operation else {
-            return nil
-        }
-        return facts[derivation.column]?.unit
-    }
+    func unit(_ column: String) -> String? { facts[column]?.unit }
 
-    private func partition(_ rows: [Int], by columns: [String], renaming: (column: Int, map: (Cell) -> Cell)? = nil)
+    func partition(_ rows: [Int], by columns: [String], renaming: (column: Int, map: (Cell) -> Cell)? = nil)
         throws -> [Group] {
         var positions: [[Cell]: Int] = [:]
         var groups: [Group] = []
@@ -305,8 +549,14 @@ private struct Evaluation {
         return groups
     }
 
-    private func group(_ rows: [Int]) throws -> Table {
+    func group(_ rows: [Int]) throws -> Table {
         let d = definition
+        for (index, measure) in d.measures.enumerated() where measure.operation == .sum {
+            if let column = measure.column, facts[column]?.isAdditive == false {
+                throw PivotError(.notAdditive, at: "measures[\(index)]",
+                                 "The values of \(column) don't add up, so their sum means nothing.")
+            }
+        }
         var kept: Set<Cell>?
         var renaming: (column: Int, map: (Cell) -> Cell)?
         if let top = d.top {
@@ -351,29 +601,36 @@ private struct Evaluation {
                 groups[position].cells.append(value.map { .value($0) } ?? .missing)
                 isRounded = isRounded || rounded
             }
-            let isCount = [.count, .countDistinct].contains(declared.operation)
             let isAdditive: Bool? = switch declared.operation {
             case .count: true
             case .sum: facts[declared.column!]?.isAdditive
-            case .countDistinct, .mean, .min, .max: false
+            default: false
             }
-            columns.append(PivotResult.Column(name: declared.name, role: .measure, unit: isCount ? nil : declared.column.flatMap(unit),
+            // The unit of a variance would be a square.
+            let hasUnit = switch declared.operation {
+            case .count, .countDistinct, .variance: false
+            default: true
+            }
+            if ![.count, .countDistinct].contains(declared.operation) {
+                isRounded = isRounded || [declared.column, declared.weight].contains { $0.map(roundedColumns.contains) ?? false }
+            }
+            columns.append(PivotResult.Column(name: declared.name, role: .measure, unit: hasUnit ? declared.column.flatMap(unit) : nil,
                                               isAdditive: isAdditive, isRounded: isRounded))
         }
         return Table(columns: columns, groups: groups, topMembers: kept)
     }
 
-    private func measure(_ index: Int, _ rows: [Int]) throws -> (value: JSON?, isRounded: Bool) {
+    func measure(_ index: Int, _ rows: [Int]) throws -> (value: JSON?, isRounded: Bool) {
         let measure = definition.measures[index]
         let path = "measures[\(index)]"
         guard let column = measure.column else { return (.number(JSONNumber(integer: rows.count)), false) }
 
         let empty = measure.empty.map { JSON.number($0) }
-        func number(_ value: JSON, _ row: Int) throws -> ExactDecimal {
+        func number(_ value: JSON, _ column: String, _ row: Int) throws -> ExactDecimal {
             guard let number = value.numberValue else {
-                throw PivotError(.wrongType, at: path, row: row, "\(measure.operation.rawValue) needs numbers, \(column) is \(value).")
+                throw PivotError(.wrongType, at: path, row: origin(row), "\(measure.operation.name) needs numbers, \(column) is \(value).")
             }
-            return try exact(number, path, row)
+            return try exact(number, path, origin(row))
         }
         let values = rows.compactMap { row -> (JSON, Int)? in
             let cell = cell(column, row)
@@ -385,248 +642,76 @@ private struct Evaluation {
         case .countDistinct:
             return (values.isEmpty ? empty ?? .number(JSONNumber(integer: 0))
                 : .number(JSONNumber(integer: Set(values.map(\.0)).count)), false)
-        case .sum, .mean:
-            guard !values.isEmpty else { return (empty, false) }
-            var total = ExactDecimal.zero
-            for (value, row) in values { total = try total + number(value, row) }
-            guard measure.operation == .mean else { return (total.json, false) }
-            let mean = total.divided(by: ExactDecimal(values.count), digits: definition.digits)
-            return (mean.value.json, mean.isRounded)
         case .min, .max:
             guard var best = values.first?.0 else { return (empty, false) }
             guard best.numberValue != nil || best.stringValue != nil else {
-                throw PivotError(.wrongType, at: path, row: values[0].1, "\(column) has to hold numbers or texts.")
+                throw PivotError(.wrongType, at: path, row: origin(values[0].1), "\(column) has to hold numbers or texts.")
             }
             for (value, row) in values.dropFirst() {
                 guard let isLess = Self.isLess(value, best) else {
-                    throw PivotError(.wrongType, at: path, row: row, "\(column) mixes numbers, texts or other values.")
+                    throw PivotError(.wrongType, at: path, row: origin(row), "\(column) mixes numbers, texts or other values.")
                 }
                 if measure.operation == .min ? isLess : Self.isLess(best, value)! { best = value }
             }
             return (best, false)
+        case .mean where measure.weight != nil:
+            let weight = measure.weight!
+            var total = ExactDecimal.zero, weights = ExactDecimal.zero
+            for (value, row) in values {
+                let cell = cell(weight, row)
+                guard let share = cell.json, cell.hasValue else {
+                    throw PivotError(.wrongType, at: "\(path).weight", row: origin(row), "A value of \(column) has no weight.")
+                }
+                let factor = try number(share, weight, row)
+                guard !factor.isNegative else {
+                    throw PivotError(.outsideDomain, at: "\(path).weight", row: origin(row), "The weight \(share) is negative.")
+                }
+                total = try total + number(value, column, row) * factor
+                weights = weights + factor
+            }
+            guard !weights.isZero else { return (empty, false) }
+            let mean = total.divided(by: weights, digits: definition.digits)
+            return (mean.value.json, mean.isRounded)
+        default:
+            let numbers = try values.map { try number($0, column, $1) }
+            guard let result = summary(measure.operation, of: numbers) else { return (empty, false) }
+            return (result.value.json, result.isRounded)
         }
     }
 
-    private func complete(_ table: inout Table) throws {
-        let d = definition
-        guard !d.complete.isEmpty else { return }
-        let dimensions = d.groupBy.count
-        // Every dimension's members in order, and the combinations of the dimensions left as they are.
-        var domains: [[Cell]] = []
-        for (position, name) in d.groupBy.enumerated() {
-            var seen: Set<Cell> = []
-            let occurring = table.groups.map { $0.cells[position] }.filter { seen.insert($0).inserted }
-            guard let index = d.complete.firstIndex(where: { $0.column == name }) else {
-                domains.append(occurring)
-                continue
+    /// The operations that need nothing but numbers; nil without a result.
+    private func summary(_ operation: Definition.Measure.Operation, of values: [ExactDecimal])
+        -> (value: ExactDecimal, isRounded: Bool)? {
+        guard !values.isEmpty else { return nil }
+        switch operation {
+        case .sum: return (values.total, false)
+        case .mean: return values.total.divided(by: ExactDecimal(values.count), digits: definition.digits)
+        case .median: return (values.sorted(by: <).quantile(ExactDecimal.half, .linear), false)
+        case .quantile(let probability, let method):
+            return (values.sorted(by: <).quantile(ExactDecimal(probability)!, method), false)
+        case .variance(let spread):
+            guard let ratio = values.variance(spread) else { return nil }
+            return ratio.numerator.divided(by: ratio.denominator, digits: definition.digits)
+        case .standardDeviation(let spread):
+            guard let ratio = values.variance(spread) else { return nil }
+            return ratio.numerator.squareRoot(over: ratio.denominator, digits: definition.digits)
+        case .lowerWhisker(let reach, let method), .upperWhisker(let reach, let method):
+            let sorted = values.sorted(by: <)
+            let (first, third) = (sorted.quantile(ExactDecimal(25, exponent: -2), method), sorted.quantile(ExactDecimal(75, exponent: -2), method))
+            let distance = (third - first) * ExactDecimal(reach)!
+            if case .lowerWhisker = operation {
+                let fence = first - distance
+                return sorted.first { !($0 < fence) }.map { ($0, false) }
             }
-            let unplaced = occurring.filter { !$0.hasValue }
-            if let values = d.complete[index].values {
-                let domain = values.map { Cell.value($0) }
-                let known = Set(domain)
-                if let stray = table.groups.first(where: { $0.cells[position].hasValue && !known.contains($0.cells[position]) }) {
-                    throw PivotError(.outsideDomain, at: "complete[\(index)]", row: stray.rows.first,
-                                     "\(stray.cells[position].json?.description ?? "A value") isn't in the declared domain of \(name).")
-                }
-                domains.append(domain + unplaced.filter { !known.contains($0) })
-            } else if let scale = bins[name] {
-                let positions = occurring.compactMap { if case .bin(let bin) = $0 { bin } else { nil } }
-                let range = try scale.range(covering: positions, limit: limits.resultRows, at: "complete[\(index)]")
-                domains.append(range.map { .bin($0) } + unplaced)
-            } else {
-                domains.append(occurring)
-            }
+            let fence = third + distance
+            return sorted.last { !(fence < $0) }.map { ($0, false) }
+        case .count, .countDistinct, .min, .max: preconditionFailure("measured by the caller")
         }
-        let completed = Set(d.complete.map(\.column))
-        let fixed = d.groupBy.indices.filter { !completed.contains(d.groupBy[$0]) }
-        let open = d.groupBy.indices.filter { completed.contains(d.groupBy[$0]) }
-
-        var existing: [[Cell]: Group] = [:]
-        var bases: [[Cell]] = []
-        var seenBases: Set<[Cell]> = []
-        for group in table.groups {
-            let key = Array(group.cells.prefix(dimensions))
-            existing[key] = group
-            let base = fixed.map { key[$0] }
-            if seenBases.insert(base).inserted { bases.append(base) }
-        }
-        if fixed.isEmpty { bases = [[]] }
-        var size = bases.count
-        for position in open {
-            let (product, overflow) = size.multipliedReportingOverflow(by: domains[position].count)
-            guard !overflow else { throw PivotError(.limitExceeded, at: "complete", "The completed table is too large.") }
-            size = product
-        }
-        try checkSize(size)
-
-        let emptyMeasures: [Cell] = try d.measures.indices.map { try measure($0, []).value.map { .value($0) } ?? .missing }
-        var keys: [[Cell]] = bases.map { base in
-            var key = [Cell](repeating: .missing, count: dimensions)
-            for (position, cell) in zip(fixed, base) { key[position] = cell }
-            return key
-        }
-        for position in open {
-            keys = keys.flatMap { key in
-                domains[position].map { member in
-                    var key = key
-                    key[position] = member
-                    return key
-                }
-            }
-        }
-        // The grid follows the order of groupBy, whichever dimensions were completed.
-        let ranks = domains.map { domain in Dictionary(uniqueKeysWithValues: domain.enumerated().map { ($1, $0) }) }
-        table.groups = keys.map { key in (key, zip(ranks, key).map { $0[$1]! }) }
-            .sorted { $0.1.lexicographicallyPrecedes($1.1) }
-            .map { key, _ in existing[key] ?? Group(cells: key + emptyMeasures, rows: []) }
-    }
-
-    // MARK: Result rows
-
-    private func calculate(_ index: Int, in table: inout Table) throws {
-        let calculation = definition.calculate[index]
-        let path = "calculate[\(index)]"
-        func position(_ name: String, _ member: String) throws -> Int {
-            guard let position = table.position(name) else {
-                throw PivotError(.unknownColumn, at: "\(path).\(member)", "The result has no column \(name).")
-            }
-            return position
-        }
-        let column = try position(calculation.column, "column")
-        let within = try calculation.within.map { try position($0, "within") }
-        let base = table.columns[column]
-        if [.share, .cumulative].contains(calculation.operation), base.isAdditive == false {
-            throw PivotError(.notAdditive, at: path,
-                             "\(calculation.column) doesn't add up, so a \(calculation.operation.rawValue) of it means nothing.")
-        }
-        let values: [ExactDecimal?] = try table.groups.map { group in
-            let cell = group.cells[column]
-            guard cell.hasValue else { return nil }
-            guard let number = cell.json?.numberValue else {
-                throw PivotError(.wrongType, at: path, row: group.rows.first, "\(calculation.column) has to hold numbers.")
-            }
-            return try exact(number, path, group.rows.first)
-        }
-        var partitions: [[Cell]: Int] = [:]
-        var members: [[Int]] = []
-        for (row, group) in table.groups.enumerated() {
-            let key = within.map { group.cells[$0] }
-            if let partition = partitions[key] {
-                members[partition].append(row)
-            } else {
-                partitions[key] = members.count
-                members.append([row])
-            }
-        }
-
-        var output = [Cell](repeating: .missing, count: table.groups.count)
-        var isRounded = false
-        for partition in members {
-            try Task.checkCancellation()
-            switch calculation.operation {
-            case .share:
-                let total = partition.reduce(ExactDecimal.zero) { sum, row in values[row].map { sum + $0 } ?? sum }
-                guard !total.isZero else { continue }
-                for row in partition {
-                    guard let value = values[row] else { continue }
-                    let share = value.divided(by: total, digits: definition.digits)
-                    output[row] = .value(share.value.json)
-                    isRounded = isRounded || share.isRounded
-                }
-            case .cumulative:
-                var total = ExactDecimal.zero
-                for row in try ordered(partition, by: calculation.order, in: table, at: "\(path).order") {
-                    guard let value = values[row] else { continue }
-                    total = total + value
-                    output[row] = .value(total.json)
-                }
-            case .difference:
-                var previous: ExactDecimal?
-                for row in try ordered(partition, by: calculation.order, in: table, at: "\(path).order") {
-                    if let previous, let value = values[row] { output[row] = .value((value - previous).json) }
-                    previous = values[row]
-                }
-            case .rank:
-                let present = partition.compactMap { row in values[row].map { _ in (row, table.groups[row].cells[column].json!.numberValue!) } }
-                    .sorted { $0.1 > $1.1 }
-                var rank = 1
-                for (position, (row, value)) in present.enumerated() {
-                    if position > 0, value != present[position - 1].1 { rank = position + 1 }
-                    output[row] = .value(.number(JSONNumber(integer: rank)))
-                }
-            }
-        }
-        for row in output.indices { table.groups[row].cells.append(output[row]) }
-        let isAdditive: Bool? = calculation.operation == .share && calculation.within.isEmpty ? base.isAdditive : false
-        let keepsUnit = [.cumulative, .difference].contains(calculation.operation)
-        table.columns.append(PivotResult.Column(name: calculation.name, role: .measure, unit: keepsUnit ? base.unit : nil,
-                                                isAdditive: isAdditive, isRounded: isRounded))
-    }
-
-    private func filterGroups(_ table: inout Table) throws {
-        for (index, condition) in definition.having.enumerated() {
-            guard let position = table.position(condition.column) else {
-                throw PivotError(.unknownColumn, at: "having[\(index)].column", "The result has no column \(condition.column).")
-            }
-            table.groups = try table.groups.filter {
-                try Self.meets($0.cells[position], condition.test, at: "having[\(index)]", row: $0.rows.first)
-            }
-        }
-    }
-
-    private func sort(_ table: inout Table) throws {
-        guard !definition.sort.isEmpty else { return }
-        let order = try ordered(Array(table.groups.indices), by: definition.sort, in: table, at: "sort")
-        table.groups = order.map { table.groups[$0] }
-    }
-
-    private func ordered(_ rows: [Int], by keys: [Definition.SortKey], in table: Table, at path: String) throws -> [Int] {
-        let positions = try keys.enumerated().map { index, key in
-            guard let position = table.position(key.column) else {
-                throw PivotError(.unknownColumn, at: "\(path)[\(index)]", "The result has no column \(key.column).")
-            }
-            return (position, key.isDescending)
-        }
-        return rows.sorted { a, b in
-            for (position, isDescending) in positions {
-                let x = table.groups[a].cells[position], y = table.groups[b].cells[position]
-                switch (x.hasValue, y.hasValue) {
-                case (true, false): return true
-                case (false, true): return false
-                case (false, false): continue
-                case (true, true):
-                    if Self.precedes(x, y) { return !isDescending }
-                    if Self.precedes(y, x) { return isDescending }
-                }
-            }
-            return a < b
-        }
-    }
-
-    private func result(_ table: Table, filtered: Int, outside: Int) throws -> PivotResult {
-        try checkSize(table.groups.count)
-        var columns: [PivotResult.Column] = []
-        for column in table.columns {
-            for name in outputNames(column.name) {
-                var output = column
-                output.name = name
-                columns.append(output)
-            }
-        }
-        let rows = table.groups.map { group in
-            PivotResult.Row(values: zip(table.columns, group.cells).flatMap { column, cell -> [JSON?] in
-                guard let scale = bins[column.name] else { return [cell.json] }
-                guard case .bin(let position) = cell else { return [cell.json, cell.json] }
-                let edges = scale.edges(of: position)
-                return [edges.lower, edges.upper]
-            }, sourceRows: group.rows)
-        }
-        return PivotResult(columns: columns, rows: rows, filteredRows: filtered, rowsOutsideBins: outside)
     }
 
     // MARK: Values
 
-    private func exact(_ number: JSONNumber, _ path: String, _ row: Int?) throws -> ExactDecimal {
+    func exact(_ number: JSONNumber, _ path: String, _ row: Int?) throws -> ExactDecimal {
         guard let value = ExactDecimal(number) else {
             throw PivotError(.limitExceeded, at: path, row: row,
                              "A number has more than \(ExactDecimal.maximumDigits) digits.")
@@ -634,28 +719,40 @@ private struct Evaluation {
         return value
     }
 
-    private func checkSize(_ count: Int) throws {
+    func checkSize(_ count: Int) throws {
         guard count <= limits.resultRows else {
             throw PivotError(.limitExceeded, at: "result", "The result has more than \(limits.resultRows) rows.")
         }
     }
 
-    private func checkpoint(_ step: Int) throws {
+    func checkpoint(_ step: Int) throws {
         if step & 1023 == 0 { try Task.checkCancellation() }
     }
 
     /// Compares two numbers or two texts by Unicode scalars; nil for anything else.
-    private static func isLess(_ a: JSON, _ b: JSON) -> Bool? {
+    static func isLess(_ a: JSON, _ b: JSON) -> Bool? {
         if let x = a.numberValue, let y = b.numberValue { return x < y }
         if let x = a.stringValue, let y = b.stringValue { return x.unicodeScalars.lexicographicallyPrecedes(y.unicodeScalars) }
         return nil
     }
 
-    private static func precedes(_ a: Cell, _ b: Cell) -> Bool {
+    static func precedes(_ a: Cell, _ b: Cell) -> Bool {
         if case .bin(let x) = a, case .bin(let y) = b { return x < y }
         guard let x = a.json, let y = b.json else { return false }
         func kind(_ value: JSON) -> Int { value.numberValue != nil ? 0 : value.stringValue != nil ? 1 : 2 }
         return isLess(x, y) ?? (kind(x) < kind(y))
+    }
+
+    static func meets(_ condition: Definition.Condition, at path: String, row: Int?,
+                      _ cell: (_ column: String, _ path: String) throws -> Cell) throws -> Bool {
+        switch condition {
+        case .column(let column, let test): try meets(cell(column, "\(path).column"), test, at: path, row: row)
+        case .not(let inner): try !meets(inner, at: "\(path).not", row: row, cell)
+        case .any(let list):
+            try list.enumerated().contains { try meets($1, at: "\(path).any[\($0)]", row: row, cell) }
+        case .all(let list):
+            try list.enumerated().allSatisfy { try meets($1, at: "\(path).all[\($0)]", row: row, cell) }
+        }
     }
 
     private static func meets(_ cell: Cell, _ test: Definition.Condition.Test, at path: String, row: Int?) throws -> Bool {
@@ -681,146 +778,5 @@ private struct Evaluation {
         case .isPresent: return value != nil
         case .isMissing: return value == nil
         }
-    }
-}
-
-// MARK: Bins
-
-private struct BinScale {
-    let declared: PivotDefinition.Bins
-    private let bounds: [ExactDecimal]
-    private let width: ExactDecimal
-    private let origin: ExactDecimal
-
-    init(_ declared: PivotDefinition.Bins, at path: String) throws {
-        self.declared = declared
-        func exact(_ number: JSONNumber, _ member: String) throws -> ExactDecimal {
-            guard let value = ExactDecimal(number) else {
-                throw PivotError(.limitExceeded, at: "\(path).\(member)", "The number has too many digits.")
-            }
-            return value
-        }
-        switch declared.division {
-        case .edges(let edges):
-            guard edges.count >= 2, zip(edges, edges.dropFirst()).allSatisfy({ $0 < $1 }) else {
-                throw PivotError(.contradiction, at: "\(path).edges", "Bins need at least two edges that increase strictly.")
-            }
-            bounds = try edges.map { try exact($0, "edges") }
-            width = .zero
-            origin = .zero
-        case .width(let size, let start):
-            guard !size.isZero, !size.isNegative else {
-                throw PivotError(.contradiction, at: "\(path).width", "The width has to be positive.")
-            }
-            bounds = []
-            width = try exact(size, "width")
-            origin = try exact(start, "origin")
-        }
-    }
-
-    /// The bin that contains `value`, or nil beyond the declared edges.
-    func position(of value: ExactDecimal, at path: String, row: Int) throws -> Int? {
-        let isLeftClosed = declared.closure == .leftClosed
-        guard bounds.isEmpty else {
-            if value < bounds[0] || bounds[bounds.count - 1] < value { return nil }
-            // The first edge above the value (left-closed) or not below it (right-closed).
-            var low = 0, high = bounds.count
-            while low < high {
-                let middle = (low + high) / 2
-                let isAbove = isLeftClosed ? value < bounds[middle] : !(bounds[middle] < value)
-                if isAbove { high = middle } else { low = middle + 1 }
-            }
-            return min(max(low - 1, 0), bounds.count - 2)
-        }
-        let offset = value - origin
-        // (a, b] is [a, b) mirrored.
-        let quotient = isLeftClosed ? offset.flooredQuotient(by: width) : -((-offset).flooredQuotient(by: width)) - ExactDecimal(1)
-        guard let position = quotient.integer else {
-            throw PivotError(.limitExceeded, at: path, row: row, "The value is too many bins away from the origin.")
-        }
-        return position
-    }
-
-    /// The bins to list without gaps.
-    func range(covering positions: [Int], limit: Int, at path: String) throws -> Range<Int> {
-        guard bounds.isEmpty else { return 0..<(bounds.count - 1) }
-        guard let first = positions.min(), let last = positions.max() else { return 0..<0 }
-        let (count, overflow) = last.subtractingReportingOverflow(first)
-        guard !overflow, count < limit else {
-            throw PivotError(.limitExceeded, at: path, "The bins between the smallest and largest value exceed the limit.")
-        }
-        return first..<(last + 1)
-    }
-
-    func edges(of position: Int) -> (lower: JSON, upper: JSON) {
-        guard bounds.isEmpty else { return (bounds[position].json, bounds[position + 1].json) }
-        let lower = origin + width * ExactDecimal(position)
-        return (lower.json, (lower + width).json)
-    }
-}
-
-// MARK: Dates
-
-/// A day of the proleptic Gregorian calendar, read from `YYYY-MM-DD` with or without a time.
-private struct CalendarDate {
-    let year: Int, month: Int, day: Int
-
-    init?(_ text: String) {
-        let bytes = Array(text.utf8)
-        guard bytes.count == 10 || (bytes.count > 11 && [UInt8(ascii: "T"), UInt8(ascii: "t"), UInt8(ascii: " ")].contains(bytes[10])),
-              bytes[4] == UInt8(ascii: "-"), bytes[7] == UInt8(ascii: "-") else { return nil }
-        func number(_ range: Range<Int>) -> Int? {
-            bytes[range].reduce(0 as Int?) { value, byte in
-                guard let value, (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) else { return nil }
-                return value * 10 + Int(byte - UInt8(ascii: "0"))
-            }
-        }
-        guard let year = number(0..<4), let month = number(5..<7), let day = number(8..<10),
-              year > 0, (1...12).contains(month), (1...Self.days(in: month, of: year)).contains(day) else { return nil }
-        self.year = year
-        self.month = month
-        self.day = day
-    }
-
-    static func isLeap(_ year: Int) -> Bool { year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) }
-
-    static func days(in month: Int, of year: Int) -> Int {
-        [31, isLeap(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]
-    }
-
-    func text(_ part: PivotDefinition.DatePart) -> String {
-        func pad(_ value: Int, _ width: Int) -> String {
-            let text = String(value)
-            return String(repeating: "0", count: max(0, width - text.count)) + text
-        }
-        switch part {
-        case .year: return pad(year, 4)
-        case .quarter: return "\(pad(year, 4))-Q\((month + 2) / 3)"
-        case .month: return "\(pad(year, 4))-\(pad(month, 2))"
-        case .day: return "\(pad(year, 4))-\(pad(month, 2))-\(pad(day, 2))"
-        case .week:
-            let (weekYear, week) = isoWeek
-            return "\(pad(weekYear, 4))-W\(pad(week, 2))"
-        }
-    }
-
-    private var isoWeek: (year: Int, week: Int) {
-        let dayOfYear = (1..<month).reduce(day) { $0 + Self.days(in: $1, of: year) }
-        let week = (dayOfYear - Self.weekday(year, dayOfYear) + 10) / 7
-        if week < 1 { return (year - 1, Self.weeks(in: year - 1)) }
-        if week > Self.weeks(in: year) { return (year + 1, 1) }
-        return (year, week)
-    }
-
-    /// Monday is 1, Sunday is 7.
-    private static func weekday(_ year: Int, _ dayOfYear: Int) -> Int {
-        let previous = year - 1
-        let days = previous * 365 + previous / 4 - previous / 100 + previous / 400 + dayOfYear
-        return (days - 1) % 7 + 1
-    }
-
-    private static func weeks(in year: Int) -> Int {
-        let first = weekday(year, 1)
-        return first == 4 || (first == 3 && isLeap(year)) ? 53 : 52
     }
 }

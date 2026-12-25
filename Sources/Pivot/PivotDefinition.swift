@@ -5,9 +5,12 @@ import JSON
 /// It holds no data and names no diagram, database or user interface.
 ///
 /// The steps always run in this order, and each is optional:
-/// `filter`, `derive`, `groupBy` with `measures` (or `select`), `complete`,
-/// `calculate`, `having`, `top`, `sort`, `limit`.
+/// `unpivot`, `filter`, `derive`, `groupBy` with `measures` (or `select`),
+/// `complete`, `pivot`, `calculate`, `having`, `top`, `sort`, `limit`,
+/// `sequence`, `expand`, `output`.
 public struct PivotDefinition: Hashable, Sendable {
+    /// Turns columns into rows, before anything else.
+    public var unpivot: Unpivot?
     /// Keeps the source rows that meet every condition.
     public var filter: [Condition]
     /// Adds a column to every source row.
@@ -19,6 +22,8 @@ public struct PivotDefinition: Hashable, Sendable {
     public var select: [String]
     /// Dimensions whose missing combinations become rows.
     public var complete: [Completion]
+    /// Turns the values of one dimension into columns.
+    public var pivot: Pivot?
     /// Computes across result rows.
     public var calculate: [Calculation]
     /// Keeps the result rows that meet every condition.
@@ -27,32 +32,79 @@ public struct PivotDefinition: Hashable, Sendable {
     public var sort: [SortKey]
     /// Keeps the first result rows. Needs `sort`, otherwise the cut is arbitrary.
     public var limit: Int?
+    /// Replaces the rows by the equal steps in which a value moved.
+    public var sequence: LevelSequence?
+    /// Repeats every row as often as a column says.
+    public var expand: Expansion?
+    /// The columns to return, in this order. Empty: all of them.
+    public var output: [Output]
     /// Significant digits of a division that doesn't come out even.
     public var digits: Int
 
     public static let defaultDigits = 34
 
-    public init(filter: [Condition] = [], derive: [Derivation] = [], groupBy: [String] = [], measures: [Measure] = [],
-                select: [String] = [], complete: [Completion] = [], calculate: [Calculation] = [],
-                having: [Condition] = [], top: Top? = nil, sort: [SortKey] = [], limit: Int? = nil,
+    public init(unpivot: Unpivot? = nil, filter: [Condition] = [], derive: [Derivation] = [], groupBy: [String] = [], measures: [Measure] = [],
+                select: [String] = [], complete: [Completion] = [], pivot: Pivot? = nil,
+                calculate: [Calculation] = [], having: [Condition] = [], top: Top? = nil, sort: [SortKey] = [],
+                limit: Int? = nil, sequence: LevelSequence? = nil, expand: Expansion? = nil, output: [Output] = [],
                 digits: Int = PivotDefinition.defaultDigits) {
+        self.unpivot = unpivot
         self.filter = filter
         self.derive = derive
         self.groupBy = groupBy
         self.measures = measures
         self.select = select
         self.complete = complete
+        self.pivot = pivot
         self.calculate = calculate
         self.having = having
         self.top = top
         self.sort = sort
         self.limit = limit
+        self.sequence = sequence
+        self.expand = expand
+        self.output = output
         self.digits = digits
     }
 
-    /// A test of one column. A row without a value meets only `isMissing`
-    /// and `isNotEqual`; `null` counts as no value.
-    public struct Condition: Hashable, Sendable {
+    /// Turns columns into rows: one row per source row and listed column.
+    /// The other columns are repeated, the listed ones are gone. A missing
+    /// value stays a row without a value.
+    public struct Unpivot: Hashable, Sendable {
+        public struct Column: Hashable, Sendable {
+            public var column: String
+            /// What `name` says for this column. By default its name.
+            public var label: JSON
+
+            public init(_ column: String, label: JSON? = nil) {
+                self.column = column
+                self.label = label ?? .string(column)
+            }
+        }
+
+        public var columns: [Column]
+        /// The new column that says which column a value came from.
+        public var name: String
+        /// The new column with the values.
+        public var value: String
+
+        public init(_ columns: [Column], name: String, value: String) {
+            self.columns = columns
+            self.name = name
+            self.value = value
+        }
+    }
+
+    /// Which rows to keep. A condition holds or doesn't, there is no third
+    /// answer: `not` a test that fails for a missing value holds.
+    public indirect enum Condition: Hashable, Sendable {
+        case column(String, Test)
+        case any([Condition])
+        case all([Condition])
+        case not(Condition)
+
+        /// A test of one column. A row without a value meets only `isMissing`
+        /// and `isNotEqual`; `null` counts as no value.
         public enum Test: Hashable, Sendable {
             case isEqual(JSON)
             case isNotEqual(JSON)
@@ -65,13 +117,7 @@ public struct PivotDefinition: Hashable, Sendable {
             case isMissing
         }
 
-        public var column: String
-        public var test: Test
-
-        public init(_ column: String, _ test: Test) {
-            self.column = column
-            self.test = test
-        }
+        public init(_ column: String, _ test: Test) { self = .column(column, test) }
     }
 
     public struct Derivation: Hashable, Sendable {
@@ -80,6 +126,18 @@ public struct PivotDefinition: Hashable, Sendable {
             case bin(Bins)
             /// A calendar period of an ISO 8601 date, as written: no time zone is applied.
             case datePart(DatePart)
+            /// The column combined with another one or a constant. Without
+            /// either value, or divided by 0, there is no value.
+            case arithmetic(Arithmetic, Operand)
+        }
+
+        public enum Arithmetic: String, Hashable, Sendable, CaseIterable {
+            case add, subtract, multiply, divide
+        }
+
+        public enum Operand: Hashable, Sendable {
+            case column(String)
+            case constant(JSONNumber)
         }
 
         public var name: String
@@ -143,17 +201,51 @@ public struct PivotDefinition: Hashable, Sendable {
         case week
         /// `2026-01-31`
         case day
+        /// The number 1 for January to 12.
+        case monthOfYear = "month-of-year"
+        /// The number 1 for Monday to 7, as in ISO 8601.
+        case weekday
+        /// The number 0 to 23. The date needs a time.
+        case hour
     }
 
     public struct Measure: Hashable, Sendable {
-        public enum Operation: String, Hashable, Sendable, CaseIterable {
+        public enum Operation: Hashable, Sendable {
             /// Rows, or rows with a value when a column is named.
             case count
-            case countDistinct = "count-distinct"
+            case countDistinct
             case sum
             case mean
             case min
             case max
+            /// The middle value, or the mean of the two in the middle.
+            case median
+            /// The value below which the share `probability` of the values lies.
+            case quantile(probability: JSONNumber, QuantileMethod)
+            case variance(Spread)
+            case standardDeviation(Spread)
+            /// The smallest value within `reach` interquartile ranges below the first quartile.
+            case lowerWhisker(reach: JSONNumber, QuantileMethod)
+            /// The largest value within `reach` interquartile ranges above the third quartile.
+            case upperWhisker(reach: JSONNumber, QuantileMethod)
+
+            /// The operation in the JSON form.
+            public var name: String {
+                switch self {
+                case .count: "count"
+                case .countDistinct: "count-distinct"
+                case .sum: "sum"
+                case .mean: "mean"
+                case .min: "min"
+                case .max: "max"
+                case .median: "median"
+                case .quantile: "quantile"
+                case .variance: "variance"
+                case .standardDeviation: "standard-deviation"
+                case .lowerWhisker: "lower-whisker"
+                case .upperWhisker: "upper-whisker"
+                }
+            }
         }
 
         public var name: String
@@ -162,19 +254,42 @@ public struct PivotDefinition: Hashable, Sendable {
         /// The value of a group without any values. By default a count is 0
         /// and every other measure has no value.
         public var empty: JSONNumber?
+        /// The column that says how much each value counts, for a mean.
+        public var weight: String?
 
-        public init(_ name: String, _ operation: Operation, of column: String? = nil, empty: JSONNumber? = nil) {
+        public init(_ name: String, _ operation: Operation, of column: String? = nil, weight: String? = nil,
+                    empty: JSONNumber? = nil) {
             self.name = name
             self.operation = operation
             self.column = column
+            self.weight = weight
             self.empty = empty
         }
     }
 
+    /// How a quantile between two values is found. The numbers are those of
+    /// Hyndman and Fan (1996), which other software uses too.
+    public enum QuantileMethod: String, Hashable, Sendable, CaseIterable {
+        /// Always one of the values: the smallest that reaches the probability.
+        case inverseCDF = "inverse-cdf-r1"
+        /// Between the values at position `(n + 1) p`.
+        case weibull = "weibull-r6"
+        /// Between the values at position `(n - 1) p + 1`, as in R, NumPy and spreadsheets.
+        case linear = "linear-r7"
+    }
+
+    /// What the values of a variance are.
+    public enum Spread: String, Hashable, Sendable, CaseIterable {
+        /// A sample: divided by `n - 1`. One value has no variance.
+        case sample
+        /// Everything there is: divided by `n`.
+        case population
+    }
+
     public struct Completion: Hashable, Sendable {
         public var column: String
-        /// The domain in its order. Without it, bins run without gaps and
-        /// other dimensions use the values that occur.
+        /// The domain in its order. Without it, bins and calendar periods run
+        /// without gaps and other dimensions use the values that occur.
         public var values: [JSON]?
 
         public init(_ column: String, values: [JSON]? = nil) {
@@ -183,16 +298,145 @@ public struct PivotDefinition: Hashable, Sendable {
         }
     }
 
+    /// Turns the values of one dimension into columns: one row per
+    /// combination of `rows`, one column per value.
+    public struct Pivot: Hashable, Sendable {
+        public struct Heading: Hashable, Sendable {
+            public var value: JSON
+            public var name: String
+
+            public init(_ value: JSON, as name: String) {
+                self.value = value
+                self.name = name
+            }
+        }
+
+        /// The columns that stay. All others are gone afterwards.
+        public var rows: [String]
+        /// The dimension whose values become columns.
+        public var column: String
+        /// The column that fills them.
+        public var value: String
+        /// The new columns in their order. Another value is an error. Without
+        /// them, every value that occurs becomes a column of that name.
+        public var headings: [Heading]?
+
+        public init(rows: [String], column: String, value: String, headings: [Heading]? = nil) {
+            self.rows = rows
+            self.column = column
+            self.value = value
+            self.headings = headings
+        }
+    }
+
     public struct Calculation: Hashable, Sendable {
-        public enum Operation: String, Hashable, Sendable, CaseIterable {
+        public enum Operation: Hashable, Sendable {
             /// The value divided by its partition's total.
             case share
             /// The running total in `order`.
             case cumulative
             /// 1 for the largest value. Equal values share a rank and the next one is skipped.
             case rank
-            /// The value minus the one before it in `order`.
-            case difference
+            /// The value minus the one it is compared with.
+            case difference(to: Reference)
+            /// The value divided by the one it is compared with. Without one, or if it is 0, there is no value.
+            case ratio(to: Reference)
+            /// A moving summary in `order`.
+            case window(Window)
+            /// The value on a common scale.
+            case normalize(Normalization)
+            /// Whole units in proportion to the value.
+            case allocate(Allocation)
+
+            /// The operation in the JSON form.
+            public var name: String {
+                switch self {
+                case .share: "share"
+                case .cumulative: "cumulative"
+                case .rank: "rank"
+                case .difference: "difference"
+                case .ratio: "ratio"
+                case .window: "window"
+                case .normalize: "normalize"
+                case .allocate: "allocate"
+                }
+            }
+        }
+
+        /// What a value is compared with.
+        public enum Reference: Hashable, Sendable {
+            /// The value this many rows earlier in `order`.
+            case previous(Int = 1)
+            /// The partition's first value in `order`.
+            case first
+            /// The value of the partition's only row that meets the condition.
+            case row(Condition)
+            /// Another column of the same row.
+            case column(String)
+        }
+
+        /// A range of rows around each row.
+        public struct Window: Hashable, Sendable {
+            public enum Function: String, Hashable, Sendable, CaseIterable {
+                case count, sum, mean, min, max, median
+            }
+
+            public var function: Function
+            public var preceding: Int
+            public var following: Int
+            /// Whether to compute from the values there are. Otherwise a window
+            /// that reaches beyond the partition or lacks a value has none.
+            public var allowsPartial: Bool
+
+            public init(_ function: Function, preceding: Int = 0, following: Int = 0, allowsPartial: Bool = false) {
+                self.function = function
+                self.preceding = preceding
+                self.following = following
+                self.allowsPartial = allowsPartial
+            }
+        }
+
+        public enum Normalization: Hashable, Sendable {
+            /// 0 for the partition's smallest value, 1 for its largest.
+            case minMax
+            /// 1 for the partition's largest value. It has to be positive.
+            case largest
+            /// The distance from the partition's mean in standard deviations.
+            case zScore(Spread)
+            /// 0 and 1 where they are declared. A value beyond them is an error.
+            case domains([Domain])
+        }
+
+        public struct Domain: Hashable, Sendable {
+            /// The partition it holds for: one value per column of `within`.
+            public var partition: [JSON]
+            /// The value that becomes 0. It may be the larger one, where less is better.
+            public var zero: JSONNumber
+            /// The value that becomes 1.
+            public var one: JSONNumber
+
+            public init(for partition: [JSON] = [], zero: JSONNumber, one: JSONNumber) {
+                self.partition = partition
+                self.zero = zero
+                self.one = one
+            }
+        }
+
+        public enum Allocation: Hashable, Sendable {
+            /// Distributes this many units over the partition by the largest
+            /// remainder. Of equal remainders, the earlier row gets the unit.
+            case units(Int)
+            /// One unit for this much of the value.
+            case unitSize(JSONNumber, Rounding)
+        }
+
+        public enum Rounding: String, Hashable, Sendable, CaseIterable {
+            /// To the nearest unit, a half to the even one.
+            case nearest
+            case down
+            case up
+            /// Not at all: a value that isn't a whole number of units is an error.
+            case exact
         }
 
         public var name: String
@@ -200,7 +444,7 @@ public struct PivotDefinition: Hashable, Sendable {
         public var column: String
         /// The columns that partition the result rows. Empty: all rows together.
         public var within: [String]
-        /// The sequence, for `cumulative` and `difference`.
+        /// The sequence, for everything that looks at neighbouring rows.
         public var order: [SortKey]
 
         public init(_ name: String, _ operation: Operation, of column: String, within: [String] = [], order: [SortKey] = []) {
@@ -209,6 +453,83 @@ public struct PivotDefinition: Hashable, Sendable {
             self.column = column
             self.within = within
             self.order = order
+        }
+    }
+
+    /// Replaces the rows by the steps of equal size that a value took: a
+    /// ladder that ignores how long each step lasted. Rows without a value
+    /// are passed over.
+    public struct LevelSequence: Hashable, Sendable {
+        public var column: String
+        /// The columns that partition the rows. They stay, all others are gone.
+        public var within: [String]
+        public var order: [SortKey]
+        public var step: JSONNumber
+        /// How many steps back it takes to turn around. After a rise to 14 in
+        /// steps of 2, one step turns at 12, from 14 to 12; two steps turn at
+        /// 10, from 12 to 10.
+        public var reversal: Int
+        /// Where the ladder starts. By default at the first value.
+        public var start: JSONNumber?
+        /// The new columns.
+        public var index: String
+        public var open: String
+        public var close: String
+
+        public init(of column: String, within: [String] = [], order: [SortKey], step: JSONNumber, reversal: Int,
+                    start: JSONNumber? = nil, index: String = "index", open: String = "open", close: String = "close") {
+            self.column = column
+            self.within = within
+            self.order = order
+            self.step = step
+            self.reversal = reversal
+            self.start = start
+            self.index = index
+            self.open = open
+            self.close = close
+        }
+    }
+
+    /// Repeats every row as often as a column says, with a position from 0.
+    public struct Expansion: Hashable, Sendable {
+        /// Places the positions on a grid, row by row.
+        public struct Grid: Hashable, Sendable {
+            public var columns: Int
+            /// The new columns with the place, counted from 0.
+            public var row: String
+            public var column: String
+
+            public init(columns: Int, row: String = "row", column: String = "column") {
+                self.columns = columns
+                self.row = row
+                self.column = column
+            }
+        }
+
+        /// The column with the whole number of repetitions.
+        public var column: String
+        public var position: String
+        /// Counts on through all rows with the same values here, and through
+        /// all rows if it is empty. `nil`: every row starts at 0.
+        public var within: [String]?
+        public var grid: Grid?
+
+        public init(by column: String, position: String = "position", within: [String]? = nil, grid: Grid? = nil) {
+            self.column = column
+            self.position = position
+            self.within = within
+            self.grid = grid
+        }
+    }
+
+    public struct Output: Hashable, Sendable {
+        public var column: String
+        /// The name to return it under.
+        public var name: String
+
+        public init(_ column: String, as name: String? = nil) {
+            self.column = column
+            self.name = name ?? column
         }
     }
 

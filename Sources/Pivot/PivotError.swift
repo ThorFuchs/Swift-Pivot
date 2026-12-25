@@ -18,6 +18,8 @@ public struct PivotError: Error, Hashable, Sendable, CustomStringConvertible {
         case invalidDate
         /// A value lies outside the declared bins or domain.
         case outsideDomain
+        /// There are too few values, or none that differ, for the method.
+        case tooFewValues
         /// The step adds values that are declared not to add up.
         case notAdditive
         /// The input or result is larger than the limits allow.

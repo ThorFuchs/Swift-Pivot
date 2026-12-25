@@ -44,6 +44,66 @@ struct PropertyTests {
         }
     }
 
+    @Test func longDivisionLeavesARest() throws {
+        var random = SeededGenerator(state: 5)
+        // Limbs at the ends of their range are where a guessed digit is wrong.
+        func limbs(_ count: Int) -> [UInt32] {
+            var limbs = (0..<count).map { _ in
+                [0, 1, 499_999_999, 500_000_000, 999_999_998, 999_999_999, UInt32.random(in: 0..<1_000_000_000, using: &random)]
+                    .randomElement(using: &random)!
+            }
+            while limbs.last == 0 { limbs.removeLast() }
+            return limbs
+        }
+        for _ in 0..<20_000 {
+            let a = limbs(Int.random(in: 0...8, using: &random)), b = limbs(Int.random(in: 1...5, using: &random))
+            guard !b.isEmpty else { continue }
+            let (quotient, remainder) = ExactDecimal.division(a, b)
+            func number(_ limbs: [UInt32]) -> ExactDecimal { ExactDecimal(isNegative: false, limbs: limbs, exponent: 0) }
+            #expect(number(remainder) < number(b))
+            #expect((number(quotient) * number(b) + number(remainder)).limbs == a)
+            #expect(quotient.last != 0 && remainder.last != 0)
+        }
+    }
+
+    @Test func rootsAreRoundedOnce() throws {
+        var random = SeededGenerator(state: 3)
+        for _ in 0..<500 {
+            let n = Int.random(in: 1...(1 << Int.random(in: 1...60, using: &random)), using: &random)
+            let d = Int.random(in: 1...1_000, using: &random)
+            let digits = Int.random(in: 1...40, using: &random)
+            let root = ExactDecimal(n).squareRoot(over: ExactDecimal(d), digits: digits)
+            // (root ± half a unit)² encloses n / d.
+            let exponent = root.value.exponent
+            let half = ExactDecimal(5, exponent: exponent - 1)
+            let low = root.value - half, high = root.value + half
+            #expect(!(ExactDecimal(n) < low * low * ExactDecimal(d)))
+            #expect(!(high * high * ExactDecimal(d) < ExactDecimal(n)))
+            #expect(root.isRounded == !(root.value * root.value * ExactDecimal(d) - ExactDecimal(n)).isZero)
+        }
+        #expect(ExactDecimal(144).squareRoot(over: ExactDecimal(100), digits: 5).value.json == .number(try JSONNumber(parsing: "1.2")))
+        #expect(ExactDecimal(2).squareRoot(over: ExactDecimal(1), digits: 20).value.json == .number(try JSONNumber(parsing: "1.4142135623730950488")))
+    }
+
+    /// Whatever is allocated, all units are, and none is off by a whole one.
+    @Test func allocationsAddUp() throws {
+        var random = SeededGenerator(state: 4)
+        for _ in 0..<200 {
+            let values = (0..<Int.random(in: 1...12, using: &random)).map { _ in Int.random(in: 0...500, using: &random) }
+            let total = values.reduce(0, +)
+            guard total > 0 else { continue }
+            let units = Int.random(in: 1...150, using: &random)
+            let result = try PivotDefinition(select: ["v"], calculate: [.init("u", .allocate(.units(units)), of: "v")],
+                                             expand: .init(by: "u", position: "p", within: []))
+                .evaluate(PivotSource(rows: values.map { ["v": .number(JSONNumber(integer: $0))] }))
+            #expect(result.rows.indices.map { result[$0, "p"]?.intValue } == Array(0..<units))
+            for (row, value) in values.enumerated() {
+                let count = result.rows.count { $0.sourceRows == [row] }
+                #expect(count == value * units / total || count == value * units / total + 1)
+            }
+        }
+    }
+
     /// Whatever the grouping, every row is counted once and nothing is lost.
     @Test func groupsPartitionTheRows() throws {
         var random = SeededGenerator(state: 2)
