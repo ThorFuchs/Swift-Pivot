@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**New module `PivotSQLite`**, behind the trait `SQLite`
+
+- `PivotDefinition.evaluate(_:in:limits:)` evaluates a definition on a table or view of a Swift-SQLite database. SQLite filters, groups, counts and adds up where that is exact, the rest runs in memory on the rows it has gathered. The result equals the one in memory.
+- `SQLitePivotResult.keys(ofRow:in:)` finds the database rows behind a row of the result.
+
+Without the trait nothing changes, and Swift-JSON stays the only dependency.
+
 ## 0.2.0
 
 Definitions of 0.1.0 can still be read. One gives a different result: `complete` for a `date-part` now lists every period from the first to the last in order, not only those that occur.

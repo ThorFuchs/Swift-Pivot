@@ -1,6 +1,6 @@
 # Swift-Pivot
 
-Turns rows into the table a chart or a pivot view needs: filter, bins and calendar periods, dimensions and measures, quantiles, shares, moving windows, ranks, Top-K, and columns into rows and back. Once, exactly, and with the way back to the source rows. A second module estimates densities, intervals and regressions with named methods.
+Turns rows into the table a chart or a pivot view needs: filter, bins and calendar periods, dimensions and measures, quantiles, shares, moving windows, ranks, Top-K, and columns into rows and back. Once, exactly, and with the way back to the source rows. A second module estimates densities, intervals and regressions with named methods, a third one lets SQLite do the work.
 
 **Status:** before 1.0. The JSON form of a definition can still change in a minor version, see the [changelog](CHANGELOG.md).
 
@@ -127,6 +127,32 @@ A method is never picked for you: bandwidth, level, quantile method, seed and th
 
 To estimate from an evaluated table, pass `PivotSource(result)`; `tracing(through: result)` then leads back to the original rows.
 
+## Straight from SQLite
+
+The module `PivotSQLite` evaluates the same definition on a table or view of a [Swift-SQLite](https://github.com/ThorFuchs/Swift-SQLite) database, without loading the table:
+
+```swift
+.package(url: "https://github.com/ThorFuchs/Swift-Pivot.git", from: "0.3.0", traits: ["SQLite"])
+```
+
+```swift
+import PivotSQLite
+
+let orders = SQLitePivotSource(table: "orders", columns: [.init("amount", unit: "EUR", isAdditive: true)])
+let result = try await definition.evaluate(orders, in: database)
+result.table                                    // the same PivotResult, digit for digit
+result.rowsRead                                 // how many rows left the database
+try await result.keys(ofRow: 0, in: database)   // the rowids behind the first row
+```
+
+SQLite filters, groups, counts and finds the smallest and largest value. It also adds up where that is exact, which includes a `REAL` with up to six decimals below 10⁹. Everything else runs in memory on rows that SQLite has gathered, one per combination of the values that matter: all sales of a day for a total per month, all equal amounts for a median. The tests evaluate thousands of random definitions both ways and expect equal tables, source rows and errors. On a Linux machine with four cores, an exact sum in 192 groups took 0.9 s over a million rows and, with an index over the three columns, 1.9 s over ten million.
+
+- `limits.sourceRows` bounds the rows that leave the database, not those of the table. A definition that needs more is refused with the columns that cause it. That happens with `select`, with `unpivot`, and with a median or bins over millions of different values. The database's own result size (`hardMaxResultBytes`, 16 MiB by default) holds as well.
+- A `REAL` counts as the shortest decimal that names it, so 0.1 is one tenth. A `BLOB`, an infinite number or a text that isn't UTF-8 is refused where its value is needed.
+- `less`, `greater` and their kind make SQLite check the column once for values of another type, because comparing those is an error. A `STRICT` table spares it that.
+- A view needs a `key`, a column with a different integer in every row. This is also the way to join tables.
+- Without the trait the module is empty, and SwiftPM doesn't resolve Swift-SQLite. With it, macOS, iOS and Linux are supported.
+
 ## What you can rely on
 
 - **Exact numbers.** 0.1 + 0.2 is 0.3, and integers beyond 2^53 survive. Only a division or a root that doesn't come out even is rounded, to 34 significant digits unless `digits` says otherwise. The result column then says `isRounded`.
@@ -141,16 +167,17 @@ Dates are read as written, `2026-01-31` with or without a time. No time zone is 
 
 ## Not there yet
 
-- An SQL adapter. Everything runs in memory, by default for up to a million rows.
-- Joining two tables.
+- Adapters for other databases than SQLite.
+- Joining two tables in a definition. With SQLite, a view can do it.
 - Fits other than a straight line and the normal distribution.
 
 ## Development
 
-Swift 6.2 or later. The only dependency is [Swift-JSON](https://github.com/ThorFuchs/Swift-JSON).
+Swift 6.2 or later. The only dependency is [Swift-JSON](https://github.com/ThorFuchs/Swift-JSON), and Swift-SQLite with the trait.
 
 ```sh
 swift test
+swift test --traits SQLite
 ```
 
 `Scripts/statistics-reference.py` writes the numbers of SciPy and NumPy that the tests compare with. It's only needed to add a case.
