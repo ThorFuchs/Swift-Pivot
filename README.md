@@ -95,7 +95,7 @@ They always run in this order. Each is optional.
 | `normalize` | A common scale: `min-max`, `largest`, `z-score`, or declared `domains`, which may run backwards |
 | `allocate` | Whole `units` by the largest remainder, or one unit per `unitSize` with a named rounding |
 
-[Examples/recipes.json](Examples/recipes.json) has a tested definition for 23 diagram types, from the waffle chart to the forecast with its interval.
+[Examples/recipes.json](Examples/recipes.json) has tested definitions for 20 diagram types, from the radar chart to the forecast with its interval.
 
 ## Estimates
 
