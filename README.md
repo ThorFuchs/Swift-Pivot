@@ -117,7 +117,7 @@ They always run in this order. Each is optional.
 | `expand` | Repeats a row as often as a column says, with a position and a place on a grid |
 | `output` | Chooses, orders and renames the columns |
 
-[The steps of a definition](Sources/Pivot/Pivot.docc/Steps.md) has every operation with its members. [Examples/recipes.json](Examples/recipes.json) has tested definitions for 40 diagram types, from the radar chart to the forecast with its interval.
+[The steps of a definition](Sources/Pivot/Pivot.docc/Steps.md) has every operation with its members. [Examples/recipes.json](Examples/recipes.json) has tested definitions for 40 diagram types, from the radar chart to the forecast with its interval. [Examples/calculations.json](Examples/calculations.json) has rows, definitions and expected results, source rows included, for checking another client against this package: [how to use them](Docs/CALCULATIONS.md).
 
 ## Estimates and chains
 
