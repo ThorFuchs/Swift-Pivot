@@ -179,8 +179,8 @@ extension PivotDefinition.Derivation {
         switch op {
         case "bin":
             let division: PivotDefinition.Bins.Division
-            if let edges = members.optional("edges") {
-                division = try .edges((edges.arrayValue ?? []).enumerated().map { index, edge in
+            if members.optional("edges") != nil {
+                division = try .edges(members.array("edges").enumerated().map { index, edge in
                     guard let number = edge.numberValue else {
                         throw PivotError(.malformedDefinition, at: "\(path).edges[\(index)]", "An edge has to be a number.")
                     }
@@ -198,13 +198,33 @@ extension PivotDefinition.Derivation {
                 throw PivotError(.malformedDefinition, at: "\(path).part", "The part is missing.")
             }
             operation = .datePart(part)
-        case _ where Arithmetic(rawValue: op) != nil:
-            let operand = try members.required("with")
-            if let number = operand.numberValue {
-                operation = .arithmetic(Arithmetic(rawValue: op)!, .constant(number))
+        case _ where PivotDefinition.Arithmetic(rawValue: op) != nil:
+            operation = try .arithmetic(PivotDefinition.Arithmetic(rawValue: op)!, .init(members))
+        case "absolute": operation = .absolute
+        case "round": operation = try .round(to: members.number("to"), members.choice("rounding") ?? .nearest)
+        case "days-since":
+            if let date = try members.required("with").objectValue {
+                let since = try Members(.object(date), at: "\(path).with")
+                operation = try .daysSince(.date(since.name("date")))
+                try since.finish()
             } else {
-                operation = try .arithmetic(Arithmetic(rawValue: op)!, .column(members.name("with")))
+                operation = try .daysSince(.column(members.name("with")))
             }
+        case "recode":
+            _ = try members.required("values")
+            let recodings = try members.list("values") { json, path -> Recoding in
+                let recoding = try Members(json, at: path)
+                let read = try Recoding(recoding.array("from"), as: recoding.required("as"))
+                try recoding.finish()
+                return read
+            }
+            operation = try .recode(recodings, unlisted: Unlisted(members))
+        case "join":
+            guard let separator = try members.required("separator").stringValue else {
+                throw members.malformed("separator", "Expected a text.")
+            }
+            operation = try .join(with: members.names("with"), separator: separator)
+        case "number": operation = .number
         default: throw members.unknown(op, for: "op")
         }
         try self.init(members.name("as"), from: members.name("column"), operation)
@@ -229,13 +249,71 @@ extension PivotDefinition.Derivation {
         case .datePart(let part):
             members += [("op", .string("date-part")), ("column", .string(column)), ("part", .string(part.rawValue))]
         case .arithmetic(let arithmetic, let operand):
-            let with: JSON = switch operand {
+            members += [("op", .string(arithmetic.rawValue)), ("column", .string(column)), ("with", operand.json)]
+        case .absolute: members += [("op", "absolute"), ("column", .string(column))]
+        case .round(let step, let rounding):
+            members += [("op", "round"), ("column", .string(column)), ("to", .number(step)), ("rounding", .string(rounding.rawValue))]
+        case .daysSince(let since):
+            let with: JSON = switch since {
             case .column(let name): .string(name)
-            case .constant(let number): .number(number)
+            case .date(let date): .members([("date", .string(date))])
             }
-            members += [("op", .string(arithmetic.rawValue)), ("column", .string(column)), ("with", with)]
+            members += [("op", "days-since"), ("column", .string(column)), ("with", with)]
+        case .recode(let recodings, let unlisted):
+            members += [("op", "recode"), ("column", .string(column)), ("values", .array(recodings.map {
+                .members([("from", .array($0.values)), ("as", $0.result)])
+            }))]
+            switch unlisted {
+            case .reject: break
+            case .keep: members.append(("unlisted", "keep"))
+            case .value(let value): members.append(("unlisted", .members([("as", value)])))
+            }
+        case .join(let others, let separator):
+            members += [("op", "join"), ("column", .string(column))]
+            if !others.isEmpty { members.append(("with", .array(others.map { .string($0) }))) }
+            members.append(("separator", .string(separator)))
+        case .number: members += [("op", "number"), ("column", .string(column))]
         }
         return .members(members)
+    }
+}
+
+extension PivotDefinition.Derivation.Unlisted {
+    /// `"reject"`, `"keep"` or `{"as": value}`.
+    fileprivate init(_ members: Members) throws {
+        guard let json = members.optional("unlisted") else {
+            self = .reject
+            return
+        }
+        if json.objectValue != nil {
+            let value = try Members(json, at: members.child("unlisted"))
+            self = try .value(value.required("as"))
+            try value.finish()
+            return
+        }
+        switch json.stringValue {
+        case "reject": self = .reject
+        case "keep": self = .keep
+        default: throw members.malformed("unlisted", "Expected reject, keep or an object with as.")
+        }
+    }
+}
+
+extension PivotDefinition.Operand {
+    /// The member `with`: the name of a column or a number.
+    fileprivate init(_ members: Members) throws {
+        if let number = try members.required("with").numberValue {
+            self = .constant(number)
+        } else {
+            self = try .column(members.name("with"))
+        }
+    }
+
+    fileprivate var json: JSON {
+        switch self {
+        case .column(let name): .string(name)
+        case .constant(let number): .number(number)
+        }
     }
 }
 
@@ -251,6 +329,9 @@ extension PivotDefinition.Measure {
         case "mean": operation = .mean
         case "min": operation = .min
         case "max": operation = .max
+        case "first": operation = try .first(by: members.requiredOrder())
+        case "last": operation = try .last(by: members.requiredOrder())
+        case "list": operation = .list
         case "median": operation = .median
         case "quantile": operation = try .quantile(probability: members.number("probability"), members.requiredChoice("method"))
         case "variance": operation = try .variance(members.requiredChoice("of"))
@@ -259,7 +340,9 @@ extension PivotDefinition.Measure {
         case "upper-whisker": operation = try .upperWhisker(reach: members.number("reach"), members.requiredChoice("method"))
         default: throw members.unknown(op, for: "op")
         }
-        try self.init(members.name("as"), operation, of: members.optionalName("column"), weight: members.optionalName("weight"),
+        let column = try operation == .count ? members.optionalName("column") : members.name("column")
+        try self.init(members.name("as"), operation, of: column, weight: members.optionalName("weight"),
+                      filter: members.list("filter", PivotDefinition.Condition.init),
                       empty: members.optional("empty") == nil ? nil : members.number("empty"))
         try members.finish()
     }
@@ -275,9 +358,11 @@ extension PivotDefinition.Measure {
         case .variance(let spread), .standardDeviation(let spread): members.append(("of", .string(spread.rawValue)))
         case .lowerWhisker(let reach, let method), .upperWhisker(let reach, let method):
             members += [("reach", .number(reach)), ("method", .string(method.rawValue))]
-        case .count, .countDistinct, .sum, .mean, .min, .max, .median: break
+        case .first(let order), .last(let order): members.append(("order", .array(order.map(\.json))))
+        case .count, .countDistinct, .sum, .mean, .min, .max, .list, .median: break
         }
         if let weight { members.append(("weight", .string(weight))) }
+        if !filter.isEmpty { members.append(("filter", .array(filter.map(\.json)))) }
         if let empty { members.append(("empty", .number(empty))) }
         return .members(members)
     }
@@ -307,8 +392,8 @@ extension PivotDefinition.Calculation {
         let operation: Operation
         switch op {
         case "share": operation = .share
-        case "cumulative": operation = .cumulative
-        case "rank": operation = .rank
+        case "cumulative": operation = try .cumulative(members.choice("function") ?? .sum)
+        case "rank": operation = try .rank(from: members.choice("from") ?? .largest, ties: members.choice("ties") ?? .skip)
         case "difference":
             operation = try .difference(to: members.optional("to").map { try Reference(json: $0, at: "\(path).to") } ?? .previous())
         case "ratio": operation = try .ratio(to: Reference(json: members.required("to"), at: "\(path).to"))
@@ -323,6 +408,20 @@ extension PivotDefinition.Calculation {
             } else {
                 operation = try .allocate(.unitSize(members.number("unitSize"), members.requiredChoice("rounding")))
             }
+        case _ where PivotDefinition.Arithmetic(rawValue: op) != nil:
+            operation = try .arithmetic(PivotDefinition.Arithmetic(rawValue: op)!, .init(members))
+        case "absolute": operation = .absolute
+        case "round": operation = try .round(to: members.number("to"), members.choice("rounding") ?? .nearest)
+        case "fill":
+            let method = try members.name("method")
+            switch method {
+            case "previous": operation = .fill(.previous)
+            case "next": operation = .fill(.next)
+            case "linear": operation = .fill(.linear)
+            case "value": operation = try .fill(.value(members.number("value")))
+            default: throw members.unknown(method, for: "method")
+            }
+        case "smooth": operation = try .smooth(factor: members.number("factor"))
         default: throw members.unknown(op, for: "op")
         }
         try self.init(members.name("as"), operation, of: members.name("column"), within: members.names("within"),
@@ -335,7 +434,18 @@ extension PivotDefinition.Calculation {
             ("as", .string(name)), ("op", .string(operation.name)), ("column", .string(column)),
         ]
         switch operation {
-        case .share, .cumulative, .rank, .difference(.previous(1)): break
+        case .share, .absolute, .cumulative(.sum), .difference(.previous(1)): break
+        case .cumulative(let function): members.append(("function", .string(function.rawValue)))
+        case .rank(let end, let ties):
+            if end != .largest { members.append(("from", .string(end.rawValue))) }
+            if ties != .skip { members.append(("ties", .string(ties.rawValue))) }
+        case .arithmetic(_, let operand): members.append(("with", operand.json))
+        case .round(let step, let rounding): members += [("to", .number(step)), ("rounding", .string(rounding.rawValue))]
+        case .fill(.previous): members.append(("method", "previous"))
+        case .fill(.next): members.append(("method", "next"))
+        case .fill(.linear): members.append(("method", "linear"))
+        case .fill(.value(let value)): members += [("method", "value"), ("value", .number(value))]
+        case .smooth(let factor): members.append(("factor", .number(factor)))
         case .difference(let reference), .ratio(let reference): members.append(("to", reference.json))
         case .window(let window):
             members.append(("function", .string(window.function.rawValue)))
@@ -395,6 +505,7 @@ extension PivotDefinition.Calculation.Normalization {
         case "largest": self = .largest
         case "z-score": self = try .zScore(members.requiredChoice("of"))
         case "domains":
+            _ = try members.required("domains")
             self = try .domains(members.list("domains") { json, path in
                 let domain = try Members(json, at: path)
                 let read = try PivotDefinition.Calculation.Domain(
@@ -501,6 +612,13 @@ extension PivotDefinition.Top {
         ]
         if let others { members.append(("others", .string(others))) }
         return .members(members)
+    }
+}
+
+extension Members {
+    fileprivate func requiredOrder() throws -> [PivotDefinition.SortKey] {
+        _ = try required("order")
+        return try list("order", PivotDefinition.SortKey.init)
     }
 }
 

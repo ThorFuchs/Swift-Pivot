@@ -19,6 +19,7 @@ public struct SQLitePivotSource: Hashable, Sendable {
     /// or a table `WITHOUT ROWID` needs one.
     public var key: String?
 
+    /// Names a table or view. Nothing is read before an evaluation.
     public init(table: String, columns: [PivotSource.Column] = [], key: String? = nil) {
         self.table = table
         self.columns = columns
@@ -61,7 +62,7 @@ public struct SQLitePivotResult: Sendable {
 extension PivotDefinition {
     /// Evaluates the definition on a table of a SQLite database.
     ///
-    /// The result equals the one of ``evaluate(_:limits:)`` with the same
+    /// The result equals the one of `evaluate(_:limits:)` with the same
     /// rows, digit for digit. SQLite filters, groups, counts and adds up
     /// where that is exact; everything else runs in memory on what is left.
     /// Everything is read from one snapshot.
@@ -69,7 +70,7 @@ extension PivotDefinition {
     /// `limits.sourceRows` bounds the rows that leave the database, not those
     /// of the table. The database's own limits hold as well.
     ///
-    /// - Throws: ``PivotError``, whose `row` is the key of the source row here, or `SQLiteError`.
+    /// - Throws: `PivotError`, whose `row` is the key of the source row here, or `SQLiteError`.
     public func evaluate(_ source: SQLitePivotSource, in database: SQLiteDatabase,
                          limits: PivotLimits = PivotLimits()) async throws -> SQLitePivotResult {
         let definition = self

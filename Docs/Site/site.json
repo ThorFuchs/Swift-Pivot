@@ -1,0 +1,34 @@
+{
+  "comment": "Content of the documentation site. Scripts/Docs/site.py reads it; Docs/DOCS-SITE.md explains it.",
+  "title": "Swift Pivot",
+  "repository": "ThorFuchs/Swift-Pivot",
+  "pathPrefix": "Swift-Pivot",
+  "template": "Docs/Site/index.html",
+  "tooling": {
+    "Docs/Site/site.css": "site.css",
+    "Docs/Site/site.js": "site.js",
+    "Docs/Site/mark.svg": "assets/mark.svg",
+    "Docs/Identity/compact/light.svg": "assets/light.svg",
+    "Docs/Identity/compact/dark.svg": "assets/dark.svg"
+  },
+  "source": {
+    "Schema/pipeline.schema.json": "pipeline.schema.json",
+    "Examples/recipes.json": "recipes.json"
+  },
+  "examples": "Docs/Site/examples.json",
+  "quickStart": "Examples/QuickStart",
+  "modules": [
+    {"name": "Pivot", "platforms": "Apple platforms, Linux", "entry": "PivotDefinition"},
+    {"name": "PivotStatistics", "platforms": "Apple platforms, Linux", "entry": "PivotPipeline"},
+    {"name": "PivotSQLite", "platforms": "macOS, iOS, Linux, with the trait SQLite", "entry": "SQLitePivotSource"}
+  ],
+  "articles": [
+    {"module": "Pivot", "file": "Steps"},
+    {"module": "Pivot", "file": "ReadingAResult"},
+    {"module": "Pivot", "file": "ExactNumbers"},
+    {"module": "Pivot", "file": "JSONForm"},
+    {"module": "PivotStatistics", "file": "Methods"},
+    {"module": "PivotStatistics", "file": "Pipelines"}
+  ],
+  "docc": {"header": "Docs/Site/docc-header.html", "theme": "Docs/Site/theme-settings.json"}
+}

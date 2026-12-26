@@ -19,6 +19,9 @@ extension StatisticsDefinition {
         case "density": operation = try .density(Density(root))
         case "interval": operation = try .interval(Interval(root))
         case "regression": operation = try .regression(Regression(root))
+        case "loess": operation = try .loess(Loess(root))
+        case "histogram": operation = try .histogram(Histogram(root))
+        case "roc": operation = try .roc(ReceiverOperatingCharacteristic(root))
         case "quantile": operation = try .quantile(QuantilePairs(root))
         case "correlation": operation = try .correlation(Correlation(root))
         case "sampling": operation = try .sampling(Sampling(root))
@@ -37,6 +40,9 @@ extension StatisticsDefinition {
         case .jointDensity(let density): [("op", "density")] + density.members
         case .interval(let interval): [("op", "interval")] + interval.members
         case .regression(let regression): [("op", "regression")] + regression.members
+        case .loess(let loess): [("op", "loess")] + loess.members
+        case .histogram(let histogram): [("op", "histogram")] + histogram.members
+        case .roc(let roc): [("op", "roc")] + roc.members
         case .quantile(let pairs): [("op", "quantile")] + pairs.members
         case .correlation(let correlation): [("op", "correlation")] + correlation.members
         case .sampling(let sampling): [("op", "sampling")] + sampling.members
@@ -169,28 +175,87 @@ extension StatisticsDefinition.Interval {
     }
 }
 
-extension StatisticsDefinition.Regression {
+extension StatisticsDefinition.Regression.Places {
     fileprivate init(_ members: Members) throws {
-        let places: Places = if members.optional("at") != nil { try .at(members.numbers("at")) } else {
+        self = if members.optional("at") != nil { try .at(members.numbers("at")) } else {
             try .points(members.integer("points") ?? 50)
         }
+    }
+
+    fileprivate var member: (String, JSON) {
+        switch self {
+        case .points(let count): ("points", .integer(count))
+        case .at(let values): ("at", .array(values.map { .number($0) }))
+        }
+    }
+}
+
+extension StatisticsDefinition.Regression {
+    fileprivate init(_ members: Members) throws {
+        let places = try Places(members), degree = try members.integer("degree") ?? 1
         let (x, y) = try (members.name("x"), members.name("y"))
         if let band: Band = try members.choice("band") {
-            try self.init(x: x, y: y, places: places, band: band, level: members.number("level"))
+            try self.init(x: x, y: y, degree: degree, places: places, band: band, level: members.number("level"))
         } else {
-            self.init(x: x, y: y, places: places)
+            self.init(x: x, y: y, degree: degree, places: places)
         }
     }
 
     fileprivate var members: [(String, JSON)] {
         var members: [(String, JSON)] = [("x", .string(x)), ("y", .string(y))]
-        switch places {
-        case .points(let count): members.append(("points", .integer(count)))
-        case .at(let values): members.append(("at", .array(values.map { .number($0) })))
-        }
+        if degree != 1 { members.append(("degree", .integer(degree))) }
+        members.append(places.member)
         if let band { members.append(("band", .string(band.rawValue))) }
         if let level { members.append(("level", .number(level))) }
         return members
+    }
+}
+
+extension StatisticsDefinition.Loess {
+    fileprivate init(_ members: Members) throws {
+        try self.init(x: members.name("x"), y: members.name("y"), span: members.number("span"),
+                      iterations: members.integer("iterations") ?? 3, places: .init(members))
+    }
+
+    fileprivate var members: [(String, JSON)] {
+        [("x", .string(x)), ("y", .string(y)), ("span", .number(span)), ("iterations", .integer(iterations)), places.member]
+    }
+}
+
+extension StatisticsDefinition.Histogram {
+    fileprivate init(_ members: Members) throws {
+        let bins: Bins
+        if try members.required("bins").numberValue != nil {
+            bins = try .count(members.requiredInteger("bins"))
+        } else {
+            switch try members.name("bins") {
+            case "sturges": bins = .sturges
+            case "scott": bins = .scott
+            case "freedman-diaconis": bins = .freedmanDiaconis
+            case let other: throw members.unknown(other, for: "bins")
+            }
+        }
+        try self.init(of: members.name("column"), bins: bins, closure: members.choice("closure") ?? .leftClosed)
+    }
+
+    fileprivate var members: [(String, JSON)] {
+        let bins: JSON = switch bins {
+        case .count(let count): .integer(count)
+        case .sturges: "sturges"
+        case .scott: "scott"
+        case .freedmanDiaconis: "freedman-diaconis"
+        }
+        return [("column", .string(column)), ("bins", bins), ("closure", .string(closure.rawValue))]
+    }
+}
+
+extension StatisticsDefinition.ReceiverOperatingCharacteristic {
+    fileprivate init(_ members: Members) throws {
+        try self.init(score: members.name("score"), label: members.name("label"), positive: members.required("positive"))
+    }
+
+    fileprivate var members: [(String, JSON)] {
+        [("score", .string(score)), ("label", .string(label)), ("positive", positive)]
     }
 }
 

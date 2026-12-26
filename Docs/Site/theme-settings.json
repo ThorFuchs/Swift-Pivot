@@ -1,0 +1,32 @@
+{
+  "meta": {},
+  "theme": {
+    "color": {
+      "documentation-intro-fill": "radial-gradient(circle at top, #8a6b06 0%, #6B5200 45%, #3a2d00 100%)",
+      "documentation-intro-accent": "#EBBE45",
+      "link": {
+        "light": "#6B5200",
+        "dark": "#EBBE45"
+      },
+      "nav-link-color": {
+        "light": "#6B5200",
+        "dark": "#EBBE45"
+      },
+      "nav-dark-link-color": "#EBBE45",
+      "fill-light-blue-secondary": {
+        "light": "#F6EFD9",
+        "dark": "#332C17"
+      },
+      "documentation-intro-title": "#ffffff",
+      "documentation-intro-figure": "#ffffff",
+      "documentation-intro-eyebrow": "#F6DC8C"
+    }
+  },
+  "features": {
+    "docs": {
+      "quickNavigation": {
+        "enable": true
+      }
+    }
+  }
+}

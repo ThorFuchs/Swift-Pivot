@@ -65,6 +65,9 @@ private struct Estimation {
         case .jointDensity(let density): return try estimate(density)
         case .interval(let interval): return try estimate(interval)
         case .regression(let regression): return try estimate(regression)
+        case .loess(let loess): return try estimate(loess)
+        case .histogram(let histogram): return try estimate(histogram)
+        case .roc(let roc): return try estimate(roc)
         case .quantile(let pairs): return try estimate(pairs)
         case .correlation(let correlation): return try estimate(correlation)
         case .sampling(let sampling): return try estimate(sampling)
@@ -85,6 +88,9 @@ private struct Estimation {
             named += [(density.x, "x"), (density.y, "y")] + (density.weight.map { [($0, "weight")] } ?? [])
         case .interval(let interval): named.append((interval.column, "column"))
         case .regression(let regression): named += [(regression.x, "x"), (regression.y, "y")]
+        case .loess(let loess): named += [(loess.x, "x"), (loess.y, "y")]
+        case .histogram(let histogram): named.append((histogram.column, "column"))
+        case .roc(let roc): named += [(roc.score, "score"), (roc.label, "label")]
         case .quantile(let pairs):
             named.append((pairs.column, "column"))
             if case .column(let name) = pairs.reference { named.append((name, "against.column")) }
@@ -464,48 +470,37 @@ private struct Estimation {
         guard (regression.band == nil) == (regression.level == nil) else {
             throw PivotError(.contradiction, at: "level", "A band and its level belong together.")
         }
-        let level = try regression.level.map { try level($0) }
-        var fixed: [Double]?
-        switch regression.places {
-        case .points(let points): try reserve(count(points, atLeast: 2, at: "points"), groups.count)
-        case .at(let values):
-            fixed = try values.enumerated().map { try constant($1, at: "at[\($0)]") }
-            _ = try count(values.count, at: "at")
-            try reserve(values.count, groups.count)
+        guard (1...5).contains(regression.degree) else {
+            throw PivotError(.contradiction, at: "degree", "The degree has to be between 1 and 5.")
         }
+        let level = try regression.level.map { try level($0) }
+        let fixed = try reservePlaces(regression.places)
+        let terms = regression.degree + 1
         for (index, group) in groups.enumerated() {
             try Task.checkCancellation()
             let (values, rows) = try read([(regression.x, "x"), (regression.y, "y")], group)
-            let (x, y) = (values[0], values[1]), n = Double(x.count)
-            guard Set(x).count > 1, level == nil || x.count > 2 else {
-                throw tooFew(group, level == nil ? "two different values of x" : "three rows and two different values of x")
+            let (x, y) = (values[0], values[1])
+            guard Set(x).count >= terms, level == nil || x.count > terms else {
+                throw tooFew(group, (level == nil ? "" : "\(terms + 1) rows and ") + "\(terms) different values of x")
             }
-            let (center, height) = (Sample(values: x).mean, Sample(values: y).mean)
-            var (xx, xy, yy) = (0.0, 0.0, 0.0)
-            for (a, b) in zip(x, y) {
-                xx += (a - center) * (a - center)
-                xy += (a - center) * (b - height)
-                yy += (b - height) * (b - height)
-            }
-            let slope = xy / xx
+            let curve = Polynomial(x: x, y: y, degree: regression.degree), height = Sample(values: y).mean
+            let spread = y.reduce(0) { $0 + ($1 - height) * ($1 - height) }
             let rest = zip(x, y).reduce(0) { sum, point in
-                let residual = point.1 - height - slope * (point.0 - center)
+                let residual = point.1 - curve.value(at: point.0)
                 return sum + residual * residual
             }
-            let error = x.count > 2 ? (rest / (n - 2)).squareRoot() : nil
+            let freedom = Double(x.count - terms)
+            let error = freedom > 0 ? (rest / freedom).squareRoot() : nil
             // Without any spread in y there is nothing to explain.
-            let explained = try Set(y).count > 1 ? Optional(json(max(0, 1 - rest / yy))) : .none
-            try fits.append([integer(x.count), json(slope), json(height - slope * center), explained, error.map { try json($0) }])
-            let critical = level.map { StudentT.critical(level: $0, degreesOfFreedom: n - 2) }
-            let places = if let fixed { fixed } else if case .points(let points) = regression.places {
-                places(points, from: x.min()!, to: x.max()!)
-            } else { [Double]() }
-            for place in places {
-                let estimate = height + slope * (place - center)
+            let explained = try Set(y).count > 1 ? Optional(json(max(0, 1 - rest / spread))) : .none
+            try fits.append([integer(x.count)] + curve.powers.map { try json($0) } + [explained, error.map { try json($0) }])
+            let critical = level.map { StudentT.critical(level: $0, degreesOfFreedom: freedom) }
+            for place in fixed ?? places(regression.places, over: x) {
+                let estimate = curve.value(at: place)
                 var line = try [json(place), json(estimate)]
                 if let critical, let error {
                     let own = regression.band == .prediction ? 1.0 : 0
-                    let margin = critical * error * (own + 1 / n + (place - center) * (place - center) / xx).squareRoot()
+                    let margin = critical * error * (own + curve.leverage(at: place)).squareRoot()
                     line += try [json(estimate - margin), json(estimate + margin)]
                 }
                 lines.append(Line(group: index, values: line, rows: rows))
@@ -513,14 +508,177 @@ private struct Estimation {
         }
         let (xUnit, yUnit) = (facts[regression.x]?.unit, facts[regression.y]?.unit)
         var columns = [column("x", .dimension, unit: xUnit, isRounded: fixed == nil), column("estimate", unit: yUnit)]
-        var method = "Ordinary least squares line"
+        var method = "Ordinary least squares " + (regression.degree == 1 ? "line" : "polynomial of degree \(regression.degree)")
         if let level, let band = regression.band {
             columns += [column("lower", unit: yUnit), column("upper", unit: yUnit)]
             let percent = "\(try JSON.number(level * 100, digits: 10).description) %"
             method += band == .mean ? " with \(percent) confidence band of the mean" : " with \(percent) prediction band for one observation"
         }
-        return try finish(columns, fitted: [countColumn, column("slope"), column("intercept", unit: yUnit), column("r-squared"),
-                                            column("residual-standard-error", unit: yUnit)], method: method)
+        let coefficients = [column("intercept", unit: yUnit), column("slope")]
+            + (2..<max(2, terms)).map { column("coefficient-\($0)") }
+        return try finish(columns, fitted: [countColumn] + coefficients + [column("r-squared"), column("residual-standard-error", unit: yUnit)],
+                          method: method)
+    }
+
+    /// The places that are the same for every group, if any.
+    private func reservePlaces(_ places: Definition.Regression.Places) throws -> [Double]? {
+        switch places {
+        case .points(let points):
+            try reserve(count(points, atLeast: 2, at: "points"), groups.count)
+            return nil
+        case .at(let values):
+            _ = try count(values.count, at: "at")
+            try reserve(values.count, groups.count)
+            return try values.enumerated().map { try constant($1, at: "at[\($0)]") }
+        }
+    }
+
+    private func places(_ places: Definition.Regression.Places, over x: [Double]) -> [Double] {
+        guard case .points(let points) = places, let from = x.min(), let to = x.max() else { return [] }
+        return self.places(points, from: from, to: to)
+    }
+
+    private mutating func estimate(_ loess: Definition.Loess) throws -> StatisticsResult {
+        let span = try constant(loess.span, at: "span")
+        guard span > 0, span <= 1 else { throw PivotError(.contradiction, at: "span", "The span has to be above 0 and at most 1.") }
+        _ = try count(loess.iterations, atLeast: 0, at: "iterations")
+        let fixed = try reservePlaces(loess.places)
+        for (index, group) in groups.enumerated() {
+            let (values, rows) = try read([(loess.x, "x"), (loess.y, "y")], group)
+            let neighbours = Int(span * Double(rows.count) + 1e-10)
+            guard neighbours > 1, Set(values[0]).count > 1 else {
+                throw tooFew(group, "two different values of x, and two rows in the span")
+            }
+            let curve = try LocalLines(x: values[0], y: values[1], neighbours: neighbours, iterations: loess.iterations)
+            fits.append([integer(rows.count), integer(neighbours)])
+            for (position, place) in (fixed ?? places(loess.places, over: values[0])).enumerated() {
+                try Task.checkCancellation()
+                guard place >= curve.x[0], place <= curve.x[curve.x.count - 1] else {
+                    throw PivotError(.outsideDomain, at: "at[\(position)]", row: rows.first, "\(place) lies beyond the values of \(loess.x) in a group.")
+                }
+                try lines.append(Line(group: index, values: [json(place), json(curve.value(at: place))], rows: rows))
+            }
+        }
+        return try finish(
+            [column("x", .dimension, unit: facts[loess.x]?.unit, isRounded: fixed == nil), column("estimate", unit: facts[loess.y]?.unit)],
+            fitted: [countColumn, column("neighbours", isRounded: false)],
+            method: "Locally weighted lines (LOWESS), span \(JSON.number(loess.span).description), \(loess.iterations) robustness iterations")
+    }
+
+    // MARK: Histogram
+
+    private mutating func estimate(_ histogram: Definition.Histogram) throws -> StatisticsResult {
+        let unit = facts[histogram.column]?.unit
+        let columns = [column("lower", .dimension, unit: unit), column("upper", .dimension, unit: unit), countColumn, column("share"),
+                       column("density", unit: unit.map { "1/\($0)" })]
+        let rule = switch histogram.bins {
+        case .count: ""
+        case .sturges: " by Sturges' rule"
+        case .scott: " by Scott's rule"
+        case .freedmanDiaconis: " by the Freedman–Diaconis rule"
+        }
+        guard !groups.isEmpty else { return try finish(columns, fitted: [countColumn], method: "Equally wide bins\(rule)") }
+        let samples = try groups.map { try read([(histogram.column, "column")], $0) }
+        let all = samples.flatMap { $0.values[0] }.sorted()
+        guard let least = all.first, let most = all.last, least < most else {
+            throw PivotError(.tooFewValues, at: "rows", "The bins need two different values.")
+        }
+        let n = Double(all.count), sample = Sample(values: all)
+        let width: Double? = switch histogram.bins {
+        case .count: nil
+        case .sturges: (most - least) / (log2(n) + 1)
+        // The standard deviation of all values, not that of a sample, as NumPy has it.
+        case .scott: pow(24 * Double.pi.squareRoot() / n, 1.0 / 3) * sample.standardDeviation * ((n - 1) / n).squareRoot()
+        case .freedmanDiaconis: 2 * (quantile(all, 0.75, .linear) - quantile(all, 0.25, .linear)) / pow(n, 1.0 / 3)
+        }
+        var bins = 0
+        if let width {
+            guard width > 0 else {
+                throw PivotError(.tooFewValues, at: "bins", "Half of the values are the same, so the rule gives no width.")
+            }
+            let wanted = ((most - least) / width).rounded(.up)
+            guard wanted <= Double(limits.resultRows) else {
+                throw PivotError(.limitExceeded, at: "bins", "The rule asks for more than \(limits.resultRows) bins.")
+            }
+            bins = Int(wanted)
+        } else if case .count(let count) = histogram.bins {
+            bins = try self.count(count, at: "bins")
+        }
+        try reserve(bins, groups.count)
+        // Rows are counted by the edges the result shows, not by hidden digits.
+        let edges = try places(bins + 1, from: least, to: most).map { try json($0) }
+        let limits = try edges.map { try constant($0.numberValue!, at: "column") }
+        for (index, (values, rows)) in samples.enumerated() {
+            try Task.checkCancellation()
+            guard !rows.isEmpty else { throw tooFew(groups[index], "at least one value") }
+            var members = [[Int]](repeating: [], count: bins)
+            for (value, row) in zip(values[0], rows) {
+                // The first edge that lies beyond the value.
+                var (low, high) = (0, bins + 1)
+                while low < high {
+                    let middle = (low + high) / 2
+                    let isBeyond = histogram.closure == .leftClosed ? limits[middle] > value : limits[middle] >= value
+                    if isBeyond { high = middle } else { low = middle + 1 }
+                }
+                members[min(max(low - 1, 0), bins - 1)].append(row)
+            }
+            for (bin, rowsInside) in members.enumerated() {
+                let share = Double(rowsInside.count) / Double(rows.count)
+                try lines.append(Line(group: index, values: [
+                    edges[bin], edges[bin + 1], integer(rowsInside.count), json(share), json(share * Double(bins) / (most - least)),
+                ], rows: rowsInside))
+            }
+            fits.append([integer(rows.count)])
+        }
+        return try finish(columns, fitted: [countColumn], method: "\(bins) equally wide bins\(rule)")
+    }
+
+    // MARK: Classification
+
+    private mutating func estimate(_ roc: Definition.ReceiverOperatingCharacteristic) throws -> StatisticsResult {
+        for (index, group) in groups.enumerated() {
+            try Task.checkCancellation()
+            var scores: [(score: Double, isPositive: Bool, row: Int)] = []
+            for row in group.rows {
+                guard let label = source.rows[row][roc.label], !label.isNull, let score = try number(roc.score, row, at: "score") else {
+                    omitted.insert(row)
+                    continue
+                }
+                scores.append((score, label == roc.positive, row))
+            }
+            let positives = scores.count(where: \.isPositive), negatives = scores.count - positives
+            guard positives > 0, negatives > 0 else { throw tooFew(group, "rows with the label \(roc.positive) and rows with another") }
+            scores.sort { ($1.score, $0.row) < ($0.score, $1.row) }
+            try reserve(Set(scores.map(\.score)).count + 1)
+            lines.append(Line(group: index, values: [integer(0), nil, integer(0), integer(0), nil], rows: []))
+            // Twice the area in units of one positive and one negative row, so that it stays a whole number.
+            var (hits, alarms, area) = (0, 0, 0.0)
+            var (start, order) = (0, 0)
+            while start < scores.count {
+                var end = start
+                while end < scores.count, scores[end].score == scores[start].score { end += 1 }
+                let found = scores[start..<end].count(where: \.isPositive)
+                area += Double(end - start - found) * Double(2 * hits + found)
+                hits += found
+                alarms += end - start - found
+                order += 1
+                try lines.append(Line(group: index, values: [
+                    integer(order), json(scores[start].score), json(Double(alarms) / Double(negatives)), json(Double(hits) / Double(positives)),
+                    json(Double(hits) / Double(end)),
+                ], rows: scores[start..<end].map(\.row)))
+                start = end
+            }
+            try fits.append([integer(scores.count), integer(positives), integer(negatives), json(area / 2 / (Double(positives) * Double(negatives)))])
+        }
+        func count(_ name: String) -> PivotResult.Column {
+            var column = countColumn
+            column.name = name
+            return column
+        }
+        return try finish([column("order", .dimension, isRounded: false), column("threshold", .dimension, unit: facts[roc.score]?.unit), column("false-positive-rate"), column("true-positive-rate"),
+                           column("precision")],
+                          fitted: [countColumn, count("positives"), count("negatives"), column("area-under-curve")],
+                          method: "Receiver operating characteristic of \(roc.score) for \(roc.label) \(roc.positive.stringValue ?? roc.positive.description)")
     }
 
     // MARK: Quantiles
@@ -625,7 +783,7 @@ private struct Estimation {
                     let both = rows.indices.filter { table[a][$0] != nil && table[b][$0] != nil }
                     var (x, y) = (both.map { table[a][$0]! }, both.map { table[b][$0]! })
                     if correlation.method == .spearman { (x, y) = (ranks(x), ranks(y)) }
-                    let value = pearson(x, y)
+                    let value = correlation.method == .kendall ? kendall(x, y) : pearson(x, y)
                     // A column correlates with itself exactly.
                     coefficients[a * columns.count + b] = (a == b && value != nil ? 1 : value, both.map { rows[$0] })
                 }
@@ -640,8 +798,13 @@ private struct Estimation {
         }
         var count = countColumn
         count.isAdditive = false
+        let name = switch correlation.method {
+        case .pearson: "Pearson"
+        case .spearman: "Spearman"
+        case .kendall: "Kendall (τ-b)"
+        }
         return try finish([column("row", .dimension, isRounded: false), column("column", .dimension, isRounded: false), column("correlation"), count],
-                          fitted: [countColumn], method: (correlation.method == .pearson ? "Pearson" : "Spearman") + " correlation, "
+                          fitted: [countColumn], method: name + " correlation, "
                               + (correlation.missing == .completeRows ? "complete rows" : "complete pairs"))
     }
 

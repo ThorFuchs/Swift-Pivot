@@ -3,13 +3,19 @@ import JSON
 
 /// The evaluated table. Every row names the source rows it came from.
 public struct PivotResult: Hashable, Sendable {
+    /// A column of the result and what is known about it.
     public struct Column: Hashable, Sendable {
+        /// Whether a column names a row or measures it.
         public enum Role: String, Hashable, Sendable {
+            /// A dimension tells rows apart, a measure is a value to show.
             case dimension, measure
         }
 
+        /// The name that ``Row/values`` uses.
         public var name: String
+        /// What the column is for.
         public var role: Role
+        /// The unit of its numbers, taken over from the source where it still holds.
         public var unit: String?
         /// Whether adding the values over the rows means something. `nil`:
         /// it depends on the source column, and nobody has said.
@@ -26,6 +32,7 @@ public struct PivotResult: Hashable, Sendable {
         }
     }
 
+    /// A row of the result.
     public struct Row: Hashable, Sendable {
         /// One entry per column. `nil` is no value, which is neither 0 nor `null`.
         public var values: [JSON?]
@@ -38,7 +45,9 @@ public struct PivotResult: Hashable, Sendable {
         }
     }
 
+    /// The columns in their order.
     public var columns: [Column]
+    /// The rows in their order.
     public var rows: [Row]
     /// Rows that `filter` removed. After `unpivot`, one source row is several.
     public var filteredRows: Int
@@ -52,6 +61,7 @@ public struct PivotResult: Hashable, Sendable {
         self.rowsOutsideBins = rowsOutsideBins
     }
 
+    /// The value in a row, or `nil` where there is none.
     public subscript(row: Int, column: String) -> JSON? {
         columns.firstIndex { $0.name == column }.flatMap { rows[row].values[$0] }
     }
@@ -94,6 +104,7 @@ public struct PivotLimits: Hashable, Sendable {
     /// Also bounds the cells of a pivoted table.
     public var resultRows: Int
 
+    /// Creates limits, by default a million rows each.
     public init(sourceRows: Int = 1_000_000, resultRows: Int = 1_000_000) {
         self.sourceRows = sourceRows
         self.resultRows = resultRows

@@ -1,0 +1,29 @@
+[
+  {"id": "cross",
+   "rows": [{"region": "North", "channel": "Direct", "amount": 19.90}, {"region": "North", "channel": "Direct", "amount": 35.10},
+            {"region": "North", "channel": "Partner", "amount": 12.00}, {"region": "South", "channel": "Direct", "amount": 48.50},
+            {"region": "South", "channel": "Partner", "amount": 0.10}, {"region": "South", "channel": "Partner", "amount": 0.20}],
+   "pipeline": {"version": 1, "steps": [{"pivot": {
+     "groupBy": ["region", "channel"],
+     "measures": [{"as": "total", "op": "sum", "column": "amount"}],
+     "pivot": {"rows": ["region"], "column": "channel", "value": "total"}}}]}},
+  {"id": "months",
+   "rows": [{"date": "2026-01-14", "amount": 120}, {"date": "2026-01-30", "amount": 80}, {"date": "2026-03-02", "amount": 150},
+            {"date": "2026-04-11", "amount": 90}, {"date": "2026-04-19", "amount": 60}],
+   "pipeline": {"version": 1, "steps": [{"pivot": {
+     "derive": [{"as": "month", "op": "date-part", "part": "month", "column": "date"}],
+     "groupBy": ["month"],
+     "measures": [{"as": "sales", "op": "sum", "column": "amount", "empty": 0}],
+     "complete": ["month"],
+     "calculate": [{"as": "so far", "op": "cumulative", "column": "sales", "order": ["month"]},
+                   {"as": "change", "op": "difference", "column": "sales", "order": ["month"]}]}}]}},
+  {"id": "large",
+   "rows": [{"n": 170141183460469231731687303715884105727}, {"n": 1}, {"n": 0.1}, {"n": 0.2}],
+   "pipeline": {"version": 1, "steps": [{"pivot": {
+     "measures": [{"as": "sum", "op": "sum", "column": "n"}]}}]}},
+  {"id": "forecast",
+   "rows": [{"year": 2019, "pupils": 352}, {"year": 2020, "pupils": 360}, {"year": 2021, "pupils": 371},
+            {"year": 2022, "pupils": 379}, {"year": 2023, "pupils": 392}, {"year": 2024, "pupils": 398}],
+   "pipeline": {"version": 1, "digits": 4, "steps": [{"statistics": {
+     "op": "regression", "x": "year", "y": "pupils", "at": [2025, 2026, 2027], "band": "prediction", "level": 0.8}}]}}
+]

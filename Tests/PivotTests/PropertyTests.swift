@@ -24,9 +24,9 @@ struct PropertyTests {
             let a = Int.random(in: -(1 << bits)...(1 << bits), using: &random)
             let b = Int.random(in: -(1 << (bits / 2))...(1 << (bits / 2)), using: &random)
             func text(_ value: some BinaryInteger) throws -> JSON { try .number(parsing: String(value)) }
-            #expect(try (ExactDecimal(a) + ExactDecimal(b)).json == text(Int128(a) + Int128(b)))
-            #expect(try (ExactDecimal(a) - ExactDecimal(b)).json == text(Int128(a) - Int128(b)))
-            #expect(try (ExactDecimal(a) * ExactDecimal(b)).json == text(Int128(a) * Int128(b)))
+            #expect(try (ExactDecimal(a) + ExactDecimal(b)).json(at: "") == text(Int128(a) + Int128(b)))
+            #expect(try (ExactDecimal(a) - ExactDecimal(b)).json(at: "") == text(Int128(a) - Int128(b)))
+            #expect(try (ExactDecimal(a) * ExactDecimal(b)).json(at: "") == text(Int128(a) * Int128(b)))
             #expect((ExactDecimal(a) < ExactDecimal(b)) == (a < b))
             #expect(ExactDecimal(a).integer == a)
             guard b != 0 else { continue }
@@ -81,8 +81,8 @@ struct PropertyTests {
             #expect(!(high * high * ExactDecimal(d) < ExactDecimal(n)))
             #expect(root.isRounded == !(root.value * root.value * ExactDecimal(d) - ExactDecimal(n)).isZero)
         }
-        #expect(ExactDecimal(144).squareRoot(over: ExactDecimal(100), digits: 5).value.json == .number(try JSONNumber(parsing: "1.2")))
-        #expect(ExactDecimal(2).squareRoot(over: ExactDecimal(1), digits: 20).value.json == .number(try JSONNumber(parsing: "1.4142135623730950488")))
+        #expect(try ExactDecimal(144).squareRoot(over: ExactDecimal(100), digits: 5).value.json(at: "") == .number(try JSONNumber(parsing: "1.2")))
+        #expect(try ExactDecimal(2).squareRoot(over: ExactDecimal(1), digits: 20).value.json(at: "") == .number(try JSONNumber(parsing: "1.4142135623730950488")))
     }
 
     /// Whatever is allocated, all units are, and none is off by a whole one.
@@ -132,7 +132,7 @@ struct PropertyTests {
                 #expect(result.rows.indices.allSatisfy { result[$0, "n"]?.intValue == result.rows[$0].sourceRows.count })
                 let total = result.rows.indices.compactMap { result[$0, "t"]?.numberValue }.compactMap(ExactDecimal.init)
                     .reduce(.zero, +)
-                #expect(total.json == grand[0, "t"])
+                #expect(try total.json(at: "") == grand[0, "t"])
                 for (index, row) in result.rows.enumerated() where definition.derive.count == 1 {
                     let lower = result[index, "bin.lower"]!.numberValue!, upper = result[index, "bin.upper"]!.numberValue!
                     #expect(row.sourceRows.allSatisfy { rows[$0]["amount"]!.numberValue! >= lower && rows[$0]["amount"]!.numberValue! < upper })

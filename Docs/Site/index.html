@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} {{version}}: exact tables from rows, in Swift</title>
+<meta name="description" content="Swift Pivot turns rows into the table a chart or a pivot view needs: exactly, and with the way back to the source rows. Documentation for {{version}}.">
+<meta name="color-scheme" content="light dark">
+<meta name="generator" content="Scripts/Docs/site.py">
+<meta name="docs:version" content="{{package_version}}">
+<meta name="docs:commit" content="{{sha}}">
+<meta property="og:title" content="{{title}} {{version}}">
+<meta property="og:description" content="Turns rows into the table a chart needs.">
+<link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="./" aria-label="{{title}}, home">
+      <img class="brand-mark" src="assets/mark.svg" width="32" height="32" alt="">
+      <span class="brand-name">Swift <span>Pivot</span></span>
+    </a>
+    <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-nav">Menu</button>
+    <nav id="site-nav" class="site-nav" aria-label="Site">
+      <a href="#get-started">Get started</a>
+      <a href="#capabilities">Capabilities</a>
+      <a href="#guides">Guides</a>
+      <a href="#reference">API reference</a>
+      <a href="{{repo_url}}">GitHub</a>
+    </nav>
+  </div>
+</header>
+<!-- if:preview -->
+<div class="preview-banner" role="note">
+  <div class="wrap"><strong>Preview.</strong> This site documents revision <a href="{{source_tree}}"><code>{{sha_short}}</code></a>, which is not a published release. The public site documents the latest stable release.</div>
+</div>
+<!-- endif:preview -->
+
+<main id="main">
+<section class="hero" aria-labelledby="hero-title">
+  <div class="wrap hero-grid">
+    <div class="hero-text">
+      <p class="eyebrow">Swift package · Apple platforms and Linux</p>
+      <h1 id="hero-title">Turns rows into the table a chart needs.</h1>
+      <p class="lead">Group, bin, compare, rank and estimate, described by a definition you can store as JSON. Numbers stay exact, and every row of the result names the source rows behind it.</p>
+      <p class="actions">
+        <a class="button primary" href="#get-started">Get started</a>
+        <a class="button" href="#reference">API reference</a>
+      </p>
+      <dl class="release-facts" aria-label="Documented release">
+        <div><dt>Version</dt><dd><a href="{{release_url}}">{{version}}</a></dd></div>
+<!-- if:release -->
+        <div><dt>Released</dt><dd>{{release_date}}</dd></div>
+<!-- endif:release -->
+        <div><dt>Commit</dt><dd><a href="{{source_tree}}"><code>{{sha_short}}</code></a></dd></div>
+        <div><dt>Licence</dt><dd><a href="{{source_blob}}/LICENSE">Apache 2.0</a></dd></div>
+      </dl>
+    </div>
+    <figure class="hero-art">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/dark.svg">
+        <img src="assets/light.svg" width="1600" height="540" alt="The Swift Pivot wordmark with rows that become a cross table">
+      </picture>
+    </figure>
+  </div>
+</section>
+
+<section id="get-started" class="band" aria-labelledby="get-started-title">
+  <div class="wrap">
+    <h2 id="get-started-title">Get started</h2>
+    <ol class="steps">
+      <li>
+        <h3>Add the package</h3>
+        <p>In your <code>Package.swift</code>. Then add the product <code>Pivot</code> to your target, and <code>JSON</code> from <a href="https://github.com/ThorFuchs/Swift-JSON">Swift-JSON</a>, which reads the rows:</p>
+        <div class="code"><button class="copy" type="button" data-copy="package-line">Copy</button><pre id="package-line"><code>{{package_line}}</code></pre></div>
+      </li>
+      <li>
+        <h3>Describe the table and evaluate it</h3>
+        <div class="code"><button class="copy" type="button" data-copy="quickstart">Copy</button><pre id="quickstart"><code>{{quickstart_code}}</code></pre></div>
+      </li>
+      <li>
+        <h3>Read the result</h3>
+        <p>0.1 + 0.2 is 0.3, and each row knows where it comes from. This is what the program printed when this page was built:</p>
+        <div class="code"><pre><code>{{quickstart_output}}</code></pre></div>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section id="capabilities" class="band alt" aria-labelledby="capabilities-title">
+  <div class="wrap">
+    <h2 id="capabilities-title">What it does</h2>
+    <p class="section-lead">The tables below were computed by {{version}} while this page was built.</p>
+
+    <article class="feature" aria-labelledby="f-cross">
+      <div class="feature-text">
+        <p class="eyebrow">Dimensions and measures</p>
+        <h3 id="f-cross">Rows become a table of any shape</h3>
+        <p>Filter, group, measure, and turn the values of a dimension into columns. The steps always run in the same order, so a definition has one meaning.</p>
+        <p class="links"><a href="{{article:Pivot/Steps}}">All steps</a></p>
+      </div>
+      <div class="example">{{definition:cross}}{{table:cross}}</div>
+    </article>
+
+    <article class="feature" aria-labelledby="f-months">
+      <div class="feature-text">
+        <p class="eyebrow">Time and comparison</p>
+        <h3 id="f-months">Gaps are filled, not hidden</h3>
+        <p>Nothing was sold in February. Completed by calendar, the month is there with 0, and says that no source row stands behind it. Running totals, differences, moving windows and ranks work across the rows.</p>
+        <p class="links"><a href="{{article:Pivot/ReadingAResult}}">Reading a result</a></p>
+      </div>
+      <div class="example">{{definition:months}}{{table:months}}</div>
+    </article>
+
+    <article class="feature" aria-labelledby="f-large">
+      <div class="feature-text">
+        <p class="eyebrow">Exact numbers</p>
+        <h3 id="f-large">No digit is lost</h3>
+        <p>Decimals and integers are computed exactly, with <code>Int128</code> where it is enough and with up to 4,096 digits where it isn't. Here the largest <code>Int128</code>, 1, 0.1 and 0.2 are added. Only a division or a root that doesn't come out even is rounded, and the column says so.</p>
+        <p class="links"><a href="{{article:Pivot/ExactNumbers}}">Exact and large numbers</a></p>
+      </div>
+      <div class="example">{{definition:large}}{{table:large}}</div>
+    </article>
+
+    <article class="feature" aria-labelledby="f-forecast">
+      <div class="feature-text">
+        <p class="eyebrow">Estimates</p>
+        <h3 id="f-forecast">Named methods, checked against others</h3>
+        <p>Densities, histograms, intervals, regressions, smooth curves, correlations and seeded draws. Bandwidth, level and seed are part of the definition. The tests compare the numbers with SciPy, NumPy, statsmodels and scikit-learn.</p>
+        <p class="links"><a href="{{article:PivotStatistics/Methods}}">The methods</a> · <a href="{{article:PivotStatistics/Pipelines}}">Chains of definitions</a></p>
+      </div>
+      <div class="example">{{definition:forecast}}{{chart:forecast}}{{table:forecast}}</div>
+    </article>
+
+    <article class="feature" aria-labelledby="f-sqlite">
+      <div class="feature-text">
+        <p class="eyebrow">SQLite</p>
+        <h3 id="f-sqlite">The database does the work</h3>
+        <p>With the package trait <code>SQLite</code>, the same definition runs on a table or view of a <a href="https://github.com/ThorFuchs/Swift-SQLite">Swift-SQLite</a> database without loading it. The result is the same, digit for digit.</p>
+        <p class="links"><a href="{{doc:PivotSQLite}}">PivotSQLite</a></p>
+      </div>
+      <div class="example"><div class="code"><pre><code>let orders = SQLitePivotSource(table: "orders")
+let result = try await definition.evaluate(orders, in: database)
+
+// How many rows left the database
+result.rowsRead
+// The rowids behind the first row
+try await result.keys(ofRow: 0, in: database)</code></pre></div></div>
+    </article>
+  </div>
+</section>
+
+<section id="guides" class="band" aria-labelledby="guides-title">
+  <div class="wrap">
+    <h2 id="guides-title">Guides</h2>
+    <ul class="articles">
+{{article_cards}}
+      <li><a href="recipes.json"><strong>Recipes for {{recipe_types}} diagram types</strong><span>Rows and a tested pipeline for each, from the radar chart to the forecast with its interval, as JSON.</span></a></li>
+      <li><a href="pipeline.schema.json"><strong>JSON Schema</strong><span>For editors that complete and check definitions, and for language models that write them.</span></a></li>
+    </ul>
+  </div>
+</section>
+
+<section id="reference" class="band alt" aria-labelledby="reference-title">
+  <div class="wrap">
+    <h2 id="reference-title">API reference</h2>
+    <p class="section-lead">Every page belongs to {{version}}.</p>
+    <ul class="modules">
+{{module_cards}}
+    </ul>
+    <p class="note">Search a module's pages with the filter above its sidebar, or press <kbd>/</kbd> for quick navigation.</p>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-grid">
+    <p>Documentation for {{title}} <a href="{{release_url}}">{{version}}</a>, built from <a href="{{source_tree}}"><code>{{sha_short}}</code></a> on {{build_date}}. Released under the <a href="{{source_blob}}/LICENSE">Apache License 2.0</a>.</p>
+    <p><a href="{{repo_url}}">Source</a> · <a href="{{repo_url}}/releases">Releases</a> · <a href="{{source_blob}}/CHANGELOG.md">Changelog</a> · <a href="build-info.json">Build information</a></p>
+  </div>
+</footer>
+</body>
+</html>

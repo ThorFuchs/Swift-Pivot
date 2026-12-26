@@ -2,7 +2,7 @@
 #
 # To release, merge a pull request that changes VERSION, once its checks are green. On the
 # push to main this workflow creates the tag on that commit and a GitHub release with the section of
-# CHANGELOG.md for the version. If the tag exists, it does nothing.
+# CHANGELOG.md for the version, and starts the documentation site. If the tag exists, it does nothing.
 name: Release
 
 on:
@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: release
@@ -47,3 +48,5 @@ jobs:
             exit 1
           fi
           gh release create "$version" --target "$GITHUB_SHA" --title "$version" --notes-file "$RUNNER_TEMP/notes.md"
+          # A release made with this token starts no workflow by itself.
+          gh workflow run docs-site.yml --repo "$GITHUB_REPOSITORY" --ref main

@@ -44,6 +44,9 @@ struct CalendarDate {
         case .monthOfYear: .number(JSONNumber(integer: month))
         case .weekday: .number(JSONNumber(integer: Self.weekday(year, dayOfYear)))
         case .hour: hour.map { .number(JSONNumber(integer: $0)) }
+        case .dayOfMonth: .number(JSONNumber(integer: day))
+        case .dayOfYear: .number(JSONNumber(integer: dayOfYear))
+        case .weekOfYear: .number(JSONNumber(integer: isoWeek.week))
         case .year, .quarter, .month, .week, .day: .string(text(part))
         }
     }
@@ -56,6 +59,9 @@ struct CalendarDate {
         case .monthOfYear: return numbers(1...12)
         case .weekday: return numbers(1...7)
         case .hour: return numbers(0...23)
+        case .dayOfMonth: return numbers(1...31)
+        case .dayOfYear: return numbers(1...366)
+        case .weekOfYear: return numbers(1...53)
         case .year, .quarter, .month, .week, .day: break
         }
         // The texts are of equal length and sort by time.
@@ -83,7 +89,7 @@ struct CalendarDate {
         case .week:
             // January 4 always lies in the first week.
             self = CalendarDate(year: year, month: 1, day: 4).adding(days: (numbers[1] - 1) * 7)
-        case .monthOfYear, .weekday, .hour: return nil
+        case .monthOfYear, .weekday, .hour, .dayOfMonth, .dayOfYear, .weekOfYear: return nil
         }
     }
 
@@ -93,7 +99,7 @@ struct CalendarDate {
         case .quarter: return adding(months: 3)
         case .month: return adding(months: 1)
         case .week: return adding(days: 7)
-        case .day, .monthOfYear, .weekday, .hour: return adding(days: 1)
+        case .day, .monthOfYear, .weekday, .hour, .dayOfMonth, .dayOfYear, .weekOfYear: return adding(days: 1)
         }
     }
 
@@ -126,8 +132,14 @@ struct CalendarDate {
         case .week:
             let (weekYear, week) = isoWeek
             return "\(pad(weekYear, 4))-W\(pad(week, 2))"
-        case .monthOfYear, .weekday, .hour: preconditionFailure("a number, not a text")
+        case .monthOfYear, .weekday, .hour, .dayOfMonth, .dayOfYear, .weekOfYear: preconditionFailure("a number, not a text")
         }
+    }
+
+    /// The days since the first day of the year 1.
+    var dayNumber: Int {
+        let previous = year - 1
+        return previous * 365 + previous / 4 - previous / 100 + previous / 400 + dayOfYear
     }
 
     private var dayOfYear: Int { (1..<month).reduce(day) { $0 + Self.days(in: $1, of: year) } }

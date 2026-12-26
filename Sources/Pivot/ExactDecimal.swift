@@ -4,49 +4,62 @@ import JSON
 /// A signed decimal of any length: `±magnitude × 10^exponent`.
 ///
 /// Swift-JSON keeps numbers exact but has no public arithmetic on them. This
-/// type adds the few operations an evaluation needs. Only `divided` rounds.
+/// type adds the few operations an evaluation needs. Only `divided`, `rounded`
+/// and `squareRoot` round.
+///
+/// Nearly every number fits into an `Int128`, and then so does the arithmetic.
+/// What doesn't goes on in limbs of nine digits, without any other difference.
 struct ExactDecimal: Sendable {
-    /// Digits and exponents beyond this are refused, so that a value such as
+    /// Swift-JSON reads and writes numbers of up to this many digits.
+    /// Longer ones and larger exponents are refused, so that a value such as
     /// `1e999999` can't expand to a million digits.
-    static let maximumDigits = 5_000
+    static let maximumDigits = 4_096
 
-    var isNegative: Bool
-    /// Base 10^9, least significant limb first, no leading zero limbs. Empty is zero.
-    var limbs: [UInt32]
-    var exponent: Int
-
-    static let zero = ExactDecimal(isNegative: false, limbs: [], exponent: 0)
-    static let half = ExactDecimal(5, exponent: -1)
-
-    init(isNegative: Bool, limbs: [UInt32], exponent: Int) {
-        self.isNegative = isNegative && !limbs.isEmpty
-        self.limbs = limbs
-        self.exponent = limbs.isEmpty ? 0 : exponent
+    private enum Coefficient {
+        case small(Int128)
+        /// Base 10^9, least significant limb first, no leading zero limbs, never empty.
+        case large(isNegative: Bool, [UInt32])
     }
 
-    /// `integer × 10^exponent`
-    init(_ integer: Int, exponent: Int = 0) {
-        var rest = integer.magnitude
-        var limbs: [UInt32] = []
-        while rest > 0 {
-            limbs.append(UInt32(rest % 1_000_000_000))
-            rest /= 1_000_000_000
+    private let coefficient: Coefficient
+    let exponent: Int
+
+    static let zero = ExactDecimal(0)
+    static let one = ExactDecimal(1)
+    static let half = ExactDecimal(5, exponent: -1)
+
+    /// `coefficient × 10^exponent`
+    init(_ coefficient: some FixedWidthInteger & SignedInteger, exponent: Int = 0) {
+        self.coefficient = .small(Int128(coefficient))
+        self.exponent = coefficient == 0 ? 0 : exponent
+    }
+
+    init(isNegative: Bool, limbs: [UInt32], exponent: Int) {
+        self.exponent = limbs.isEmpty ? 0 : exponent
+        // Four limbs are 36 digits, an Int128 holds every number of 38.
+        guard limbs.count <= 4 else {
+            coefficient = .large(isNegative: isNegative, limbs)
+            return
         }
-        self.init(isNegative: integer < 0, limbs: limbs, exponent: exponent)
+        let magnitude = limbs.reversed().reduce(Int128(0)) { $0 * Int128(Self.base) + Int128($1) }
+        coefficient = .small(isNegative ? -magnitude : magnitude)
     }
 
     /// Returns nil when the number is longer than ``maximumDigits``.
     init?(_ number: JSONNumber) {
+        if number.isInteger, let integer = try? number.integer(as: Int128.self) {
+            self.init(integer)
+            return
+        }
         guard let text = try? number.numericText(style: .normalized) else { return nil }
         var digits: [UInt8] = []
-        var negative = false
-        var fraction = 0
-        var seenPoint = false
-        var exponent = 0
+        var value: Int128 = 0
+        var count = 0, fraction = 0, exponent = 0
+        var isNegative = false, seenPoint = false
         var bytes = text.utf8.makeIterator()
         while let byte = bytes.next() {
             switch byte {
-            case UInt8(ascii: "-"): negative = true
+            case UInt8(ascii: "-"): isNegative = true
             case UInt8(ascii: "."): seenPoint = true
             case UInt8(ascii: "e"), UInt8(ascii: "E"):
                 var rest = ""
@@ -54,29 +67,43 @@ struct ExactDecimal: Sendable {
                 guard let value = Int(rest) else { return nil }
                 exponent = value
             default:
-                digits.append(byte - UInt8(ascii: "0"))
+                let digit = byte - UInt8(ascii: "0")
+                count += 1
                 if seenPoint { fraction += 1 }
+                if count <= 38 {
+                    value = value * 10 + Int128(digit)
+                } else {
+                    if count == 39 { digits = String(value).utf8.map { $0 - UInt8(ascii: "0") } }
+                    digits.append(digit)
+                }
             }
         }
         exponent -= fraction
-        guard digits.count <= Self.maximumDigits, abs(exponent) <= Self.maximumDigits else { return nil }
-        self.init(isNegative: negative, limbs: Self.limbs(digits: digits), exponent: exponent)
+        guard count <= Self.maximumDigits, abs(exponent) <= 2 * Self.maximumDigits else { return nil }
+        if count <= 38 {
+            self.init(isNegative ? -value : value, exponent: exponent)
+        } else {
+            self.init(isNegative: isNegative, limbs: Self.limbs(digits: digits), exponent: exponent)
+        }
     }
 
     // MARK: Output
 
-    var json: JSON {
-        guard !limbs.isEmpty else { return .number(JSONNumber(integer: 0)) }
-        var digits = Self.digits(limbs)
+    /// The value as a number of a table. Throws if it has become longer than Swift-JSON can read.
+    func json(at path: String, row: Int? = nil) throws -> JSON {
+        if case .small(let value) = coefficient, exponent == 0 { return .number(JSONNumber(integer: value)) }
+        var digits = digits
+        guard !digits.isEmpty else { return .number(JSONNumber(integer: 0)) }
+        let isInteger = exponent == 0
         var exponent = exponent
-        while digits.count > 1, digits.last == 0 {
+        while !isInteger, digits.count > 1, digits.last == 0 {
             digits.removeLast()
             exponent += 1
         }
         var text = isNegative ? "-" : ""
         let body = String(decoding: digits.map { $0 + UInt8(ascii: "0") }, as: UTF8.self)
         let integerDigits = digits.count + exponent
-        if exponent >= 0, integerDigits <= 21 {
+        if exponent == 0 || (exponent > 0 && integerDigits <= Self.plainDigits) {
             text += body + String(repeating: "0", count: exponent)
         } else if exponent < 0, integerDigits > 0 {
             text += body.prefix(integerDigits) + "." + body.dropFirst(integerDigits)
@@ -85,36 +112,108 @@ struct ExactDecimal: Sendable {
         } else {
             text += body + "e" + String(exponent)
         }
-        // The text is a JSON number by construction and within the parser's limits.
-        guard let number = try? JSONNumber(parsing: text) else { preconditionFailure("not a number: \(text)") }
+        guard digits.count <= Self.maximumDigits, abs(exponent) <= 2 * Self.maximumDigits,
+              let number = try? JSONNumber(parsing: text) else {
+            throw PivotError(.limitExceeded, at: path, row: row, "The computed number has more than \(Self.maximumDigits) digits.")
+        }
         return .number(number)
     }
 
-    var isZero: Bool { limbs.isEmpty }
+    /// Integers up to this length are written without an exponent. An `Int128` has at most 39 digits.
+    private static let plainDigits = 39
+
+    var isNegative: Bool {
+        switch coefficient {
+        case .small(let value): value < 0
+        case .large(let isNegative, _): isNegative
+        }
+    }
+
+    /// Whether an integer is even. One with zeros at its end is.
+    var isEven: Bool {
+        if exponent > 0 { return true }
+        return switch coefficient {
+        case .small(let value): value % 2 == 0
+        case .large(_, let limbs): limbs[0] % 2 == 0
+        }
+    }
+
+    /// The magnitude in limbs, for the operations that go beyond an `Int128`.
+    var limbs: [UInt32] {
+        switch coefficient {
+        case .large(_, let limbs): return limbs
+        case .small(let value):
+            var limbs: [UInt32] = []
+            func append(_ part: UInt64) { limbs += [UInt32(part % Self.base), UInt32(part / Self.base)] }
+            // At most three parts of 18 digits, so that a single 128-bit division is needed per part.
+            var rest = value.magnitude
+            while rest > UInt128(UInt64.max) {
+                let (quotient, part) = rest.quotientAndRemainder(dividingBy: UInt128(Self.base * Self.base))
+                append(UInt64(part))
+                rest = quotient
+            }
+            var last = UInt64(rest)
+            while last > 0 {
+                limbs.append(UInt32(last % Self.base))
+                last /= Self.base
+            }
+            while limbs.last == 0 { limbs.removeLast() }
+            return limbs
+        }
+    }
+
+    private var digits: [UInt8] {
+        switch coefficient {
+        case .small(0): []
+        case .small(let value): String(value.magnitude).utf8.map { $0 - UInt8(ascii: "0") }
+        case .large(_, let limbs): Self.digits(limbs)
+        }
+    }
+
+    var isZero: Bool { if case .small(0) = coefficient { true } else { false } }
 
     /// The integer value, if it is one and fits.
     var integer: Int? {
-        if limbs.isEmpty { return 0 }
-        guard exponent >= 0, exponent < 19 else { return nil }
-        var value = 0
-        for limb in Self.scaled(limbs, by: exponent).reversed() {
-            let (product, overflow) = value.multipliedReportingOverflow(by: 1_000_000_000)
-            let (sum, carry) = product.addingReportingOverflow(Int(limb))
-            guard !overflow, !carry else { return nil }
-            value = sum
-        }
-        return isNegative ? -value : value
+        guard case .small(let value) = coefficient else { return nil }
+        if exponent >= 0 { return exponent > 18 ? nil : Self.shifted(value, by: exponent).flatMap { Int(exactly: $0) } }
+        // 12.0 and 1.2e1 are integers too.
+        guard exponent >= -38 else { return nil }
+        let (quotient, rest) = value.quotientAndRemainder(dividingBy: Self.powers[-exponent])
+        return rest == 0 ? Int(exactly: quotient) : nil
     }
 
     // MARK: Arithmetic
 
+    /// 10^0 to 10^38, all that fit.
+    private static let powers: [Int128] = (0...38).reduce(into: []) { powers, _ in powers.append((powers.last ?? 0) * 10 + (powers.isEmpty ? 1 : 0)) }
+
+    private static func shifted(_ value: Int128, by power: Int) -> Int128? {
+        guard power > 0 else { return value }
+        guard power <= 38 else { return nil }
+        let (product, overflow) = value.multipliedReportingOverflow(by: powers[power])
+        return overflow ? nil : product
+    }
+
+    /// Both coefficients over the same exponent, if they fit.
+    private static func aligned(_ a: Self, _ b: Self) -> (a: Int128, b: Int128, exponent: Int)? {
+        guard case .small(let x) = a.coefficient, case .small(let y) = b.coefficient else { return nil }
+        if a.exponent == b.exponent { return (x, y, a.exponent) }
+        if a.exponent > b.exponent { return shifted(x, by: a.exponent - b.exponent).map { ($0, y, b.exponent) } }
+        return shifted(y, by: b.exponent - a.exponent).map { (x, $0, a.exponent) }
+    }
+
     static prefix func - (value: Self) -> Self {
-        Self(isNegative: !value.isNegative, limbs: value.limbs, exponent: value.exponent)
+        if case .small(let small) = value.coefficient, small != .min { return Self(-small, exponent: value.exponent) }
+        return Self(isNegative: !value.isNegative, limbs: value.limbs, exponent: value.exponent)
     }
 
     static func + (a: Self, b: Self) -> Self {
         if a.isZero { return b }
         if b.isZero { return a }
+        if let (x, y, exponent) = aligned(a, b) {
+            let (total, overflow) = x.addingReportingOverflow(y)
+            if !overflow { return Self(total, exponent: exponent) }
+        }
         let exponent = min(a.exponent, b.exponent)
         let x = scaled(a.limbs, by: a.exponent - exponent)
         let y = scaled(b.limbs, by: b.exponent - exponent)
@@ -129,12 +228,16 @@ struct ExactDecimal: Sendable {
     static func - (a: Self, b: Self) -> Self { a + (-b) }
 
     static func * (a: Self, b: Self) -> Self {
-        Self(isNegative: a.isNegative != b.isNegative, limbs: product(a.limbs, b.limbs), exponent: a.exponent + b.exponent)
+        if case .small(let x) = a.coefficient, case .small(let y) = b.coefficient {
+            let (product, overflow) = x.multipliedReportingOverflow(by: y)
+            if !overflow { return Self(product, exponent: a.exponent + b.exponent) }
+        }
+        return Self(isNegative: a.isNegative != b.isNegative, limbs: product(a.limbs, b.limbs), exponent: a.exponent + b.exponent)
     }
 
     static func < (a: Self, b: Self) -> Bool {
-        guard a.exponent == b.exponent, a.isNegative == b.isNegative else { return (a - b).isNegative }
-        return a.isNegative ? isLess(b.limbs, a.limbs) : isLess(a.limbs, b.limbs)
+        if let (x, y, _) = aligned(a, b) { return x < y }
+        return (a - b).isNegative
     }
 
     /// The quotient, exact where the division terminates within `digits`
@@ -180,11 +283,20 @@ struct ExactDecimal: Sendable {
 
     /// The largest integer not above `self / divisor`, for a positive divisor.
     func flooredQuotient(by divisor: Self) -> Self {
+        if let (value, divisor, _) = Self.aligned(self, divisor) {
+            let (quotient, rest) = value.quotientAndRemainder(dividingBy: divisor)
+            return Self(rest < 0 ? quotient - 1 : quotient)
+        }
         let common = min(exponent, divisor.exponent)
         let (quotient, remainder) = Self.division(
             Self.scaled(limbs, by: exponent - common), Self.scaled(divisor.limbs, by: divisor.exponent - common))
         let value = Self(isNegative: isNegative, limbs: quotient, exponent: 0)
-        return isNegative && !remainder.isEmpty ? value - Self(1) : value
+        return isNegative && !remainder.isEmpty ? value - .one : value
+    }
+
+    /// The same, and whether that changed the value.
+    func reportingRounded(digits: Int) -> (value: Self, isRounded: Bool) {
+        Self.significantDigits(limbs) <= digits ? (self, false) : (rounded(digits: digits), true)
     }
 
     /// Rounds half to even to this many significant digits.
@@ -193,7 +305,7 @@ struct ExactDecimal: Sendable {
     }
 
     /// The largest integer not above the value.
-    var floored: Self { flooredQuotient(by: Self(1)) }
+    var floored: Self { flooredQuotient(by: .one) }
 
     // MARK: Magnitudes
 
@@ -360,10 +472,15 @@ struct ExactDecimal: Sendable {
     }
 }
 
+extension ExactDecimal: CustomStringConvertible {
+    /// For messages.
+    var description: String { (try? json(at: ""))?.description ?? "A number of more than \(Self.maximumDigits) digits" }
+}
+
 extension JSON {
     /// A computed floating-point number without the last digits, which differ between platforms.
     package static func number(_ value: Double, digits: Int) throws -> JSON {
         guard let exact = try ExactDecimal(JSONNumber.fromFiniteDouble(value)) else { preconditionFailure("a Double has few digits") }
-        return exact.rounded(digits: digits).json
+        return try exact.rounded(digits: digits).json(at: "digits")
     }
 }

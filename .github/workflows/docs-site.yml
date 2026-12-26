@@ -1,0 +1,139 @@
+name: Documentation site
+
+# Builds the landing page and the DocC documentation and publishes them at
+# https://thorfuchs.github.io/Swift-Pivot/. Docs/DOCS-SITE.md is the guide.
+#
+#   pull_request        builds and checks a preview, kept as a run artifact.
+#   release published   publishes the release, if it is the newest stable one.
+#   workflow_dispatch   from main only: publishes the newest stable release.
+#                       The workflow "Release" uses this one.
+#
+# The scripts come from this workflow's commit ("tooling"), the documented
+# package from the selected commit ("source"). Only the deploy job may write.
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ['Sources/**', 'Docs/**', 'Examples/**', 'Schema/**', 'Scripts/Docs/**', 'Package.swift', 'VERSION', '.github/workflows/docs-site.yml']
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-site-${{ github.event_name == 'pull_request' && github.ref || 'production' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  resolve:
+    name: What to build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      deploy: ${{ steps.plan.outputs.deploy }}
+      mode: ${{ steps.plan.outputs.mode }}
+      sha: ${{ steps.plan.outputs.sha }}
+      tag: ${{ steps.plan.outputs.tag }}
+      release_url: ${{ steps.plan.outputs.release_url }}
+      release_date: ${{ steps.plan.outputs.release_date }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 Scripts/Docs/test_docs_site.py
+      - id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 Scripts/Docs/resolve-release.py
+
+  build:
+    name: Build and check
+    needs: resolve
+    if: needs.resolve.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    container: swift:6.4.2-noble
+    timeout-minutes: 30
+    env:
+      MODE: ${{ needs.resolve.outputs.mode }}
+      SHA: ${{ needs.resolve.outputs.sha }}
+      TAG: ${{ needs.resolve.outputs.tag }}
+      RELEASE_URL: ${{ needs.resolve.outputs.release_url }}
+      RELEASE_DATE: ${{ needs.resolve.outputs.release_date }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tooling
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+      - name: Build and check
+        shell: bash
+        run: |
+          apt-get update -qq && apt-get install -qq -y python3 > /dev/null
+          git config --global --add safe.directory '*'
+          test "$(git -C source rev-parse HEAD)" = "$SHA"
+          options=(--out "$RUNNER_TEMP/site" --source source --mode "$MODE" --external)
+          if [ "$MODE" = release ]; then
+            options+=(--tag "$TAG" --release-url "$RELEASE_URL" --release-date "$RELEASE_DATE")
+          fi
+          bash tooling/Scripts/Docs/site.sh "${options[@]}"
+      # DocC names files after operators, which upload-artifact refuses. An archive holds them.
+      - name: Pack the preview
+        if: env.MODE == 'preview'
+        run: tar -czf "$RUNNER_TEMP/docs-site-preview.tar.gz" -C "$RUNNER_TEMP/site" .
+      - name: Keep the preview
+        if: env.MODE == 'preview'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: docs-site-preview-${{ needs.resolve.outputs.sha }}
+          path: ${{ runner.temp }}/docs-site-preview.tar.gz
+          retention-days: 14
+      - name: Pages artifact
+        if: env.MODE == 'release'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
+        with:
+          path: ${{ runner.temp }}/site
+
+  deploy:
+    name: Publish on GitHub Pages
+    needs: [resolve, build]
+    if: needs.resolve.outputs.deploy == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      SHA: ${{ needs.resolve.outputs.sha }}
+      TAG: ${{ needs.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: Scripts/Docs
+          persist-credentials: false
+      - name: Still the newest stable release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 Scripts/Docs/resolve-release.py --recheck "$TAG" "$SHA"
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+      - name: The live site serves this build
+        env:
+          URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            live="$(curl -fsS "${URL%/}/build-info.json?run=$GITHUB_RUN_ID-$attempt" | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"])' || true)"
+            if [ "$live" = "$SHA" ]; then echo "$URL serves $TAG"; exit 0; fi
+            sleep 30
+          done
+          echo "::error::$URL does not serve $TAG ($SHA) after five minutes"; exit 1
