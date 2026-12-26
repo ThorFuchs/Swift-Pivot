@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Writes Tests/PivotStatisticsTests/Reference.swift: what SciPy and NumPy say.
+"""Writes Tests/PivotStatisticsTests/Reference.swift: what SciPy, NumPy,
+statsmodels and scikit-learn say.
 
-Needs scipy and numpy. Run it again only to add a case:
+Needs scipy, numpy, statsmodels and scikit-learn. Run it again only to add a case:
 
     python3 Scripts/statistics-reference.py > Tests/PivotStatisticsTests/Reference.swift
 """
@@ -10,6 +11,9 @@ import json
 
 import numpy as np
 from scipy import stats
+from sklearn.metrics import roc_auc_score, roc_curve
+from statsmodels.api import OLS
+from statsmodels.nonparametric.smoothers_lowess import lowess
 
 rng = np.random.default_rng(20261224)
 x = np.round(rng.uniform(0, 20, 40), 2)
@@ -65,8 +69,34 @@ out["normal"] = [[p, float(stats.norm.ppf(p))] for p in [1e-300, 1e-12, 0.001, 0
 out["student"] = [[level, df, float(stats.t.ppf((1 + level) / 2, df))]
                   for level in [0.05, 0.5, 0.95, 0.999] for df in [1, 2, 7, 30, 1000, 100000]]
 
+out["kendall"] = float(stats.kendalltau(np.round(x), np.round(y))[0])
+
+# Years, where powers of x lose their digits unless they are centred.
+years = 2000 + x
+out["polynomials"] = []
+for degree in [2, 3, 5]:
+    center = years.mean()
+    design = lambda at: np.vander((np.asarray(at) - center) / 10, degree + 1, increasing=True)
+    fit = OLS(y, design(years)).fit()
+    at = [2001.0, 2010.0, 2021.0]
+    frame = fit.get_prediction(design(at)).summary_frame(alpha=0.1)
+    out["polynomials"].append({"degree": degree, "at": at, "r-squared": fit.rsquared, "residual-standard-error": float(np.sqrt(fit.scale)),
+                               **{name: frame[name].tolist() for name in ["mean", "mean_ci_lower", "mean_ci_upper", "obs_ci_lower", "obs_ci_upper"]}})
+out["powers"] = np.linalg.lstsq(np.vander(x, 4, increasing=True), y, rcond=None)[0].tolist()
+
+at = np.linspace(x.min(), x.max(), 7)
+out["loess"] = [{"span": span, "iterations": steps, "estimate": lowess(y, x, frac=span, it=steps, delta=0.0, xvals=at).tolist()}
+                for span in [0.3, 0.67, 1.0] for steps in [0, 1, 3]]
+out["histogram"] = {name: {"edges": edges.tolist(), "count": counts.tolist(), "density": np.histogram(y, bins=rule, density=True)[0].tolist()}
+                    for name, rule in [("sturges", "sturges"), ("scott", "scott"), ("freedman-diaconis", "fd"), ("7", 7)]
+                    for counts, edges in [np.histogram(y, bins=rule)]}
+label, score = w > 4, np.round(y / 3)
+false_rate, true_rate, thresholds = roc_curve(label, score, drop_intermediate=False)
+out["roc"] = {"rows": [{"s": float(a), "l": bool(b)} for a, b in zip(score, label)], "thresholds": thresholds[1:].tolist(),
+              "false": false_rate.tolist(), "true": true_rate.tolist(), "auc": float(roc_auc_score(label, score))}
+
 print("// SPDX-License-Identifier: Apache-2.0")
-print("// Written by Scripts/statistics-reference.py with SciPy and NumPy. Don't edit.")
+print("// Written by Scripts/statistics-reference.py with SciPy, NumPy, statsmodels and scikit-learn. Don't edit.")
 print("\nlet referenceText = #\"\"\"")
 body = json.dumps(out, indent=1)
 print(body)

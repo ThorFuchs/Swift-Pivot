@@ -25,6 +25,7 @@ public struct StatisticsDefinition: Hashable, Sendable {
         self.digits = digits
     }
 
+    /// A later version can add operations and methods, so a `switch` needs a `default`.
     public enum Operation: Hashable, Sendable {
         /// A smooth density: `x`, `density`.
         case density(Density)
@@ -32,8 +33,15 @@ public struct StatisticsDefinition: Hashable, Sendable {
         case jointDensity(JointDensity)
         /// An estimate and its interval: `count`, `estimate`, `lower`, `upper`.
         case interval(Interval)
-        /// A least-squares line: `x`, `estimate`, and with a band `lower`, `upper`.
+        /// A least-squares line or polynomial: `x`, `estimate`, and with a band `lower`, `upper`.
         case regression(Regression)
+        /// A smooth curve through a cloud of points: `x`, `estimate`.
+        case loess(Loess)
+        /// Equally wide bins whose number follows a rule: `lower`, `upper`, `count`, `share`, `density`.
+        case histogram(Histogram)
+        /// How well a score tells two classes apart: `threshold`,
+        /// `false-positive-rate`, `true-positive-rate`, `precision`.
+        case roc(ReceiverOperatingCharacteristic)
         /// Two distributions at the same probabilities: `probability`, `x` for the reference, `y`.
         case quantile(QuantilePairs)
         /// Every pair of columns: `row`, `column`, `correlation`, `count`.
@@ -143,21 +151,83 @@ public struct StatisticsDefinition: Hashable, Sendable {
 
         public var x: String
         public var y: String
+        /// 1 is a line, 2 a parabola, at most 5.
+        public var degree: Int
         public var places: Places
         public var band: Band?
         /// The confidence of the band.
         public var level: JSONNumber?
 
-        public init(x: String, y: String, places: Places = .points(50)) {
+        public init(x: String, y: String, degree: Int = 1, places: Places = .points(50)) {
             self.x = x
             self.y = y
+            self.degree = degree
             self.places = places
         }
 
-        public init(x: String, y: String, places: Places = .points(50), band: Band, level: JSONNumber) {
-            self.init(x: x, y: y, places: places)
+        public init(x: String, y: String, degree: Int = 1, places: Places = .points(50), band: Band, level: JSONNumber) {
+            self.init(x: x, y: y, degree: degree, places: places)
             self.band = band
             self.level = level
+        }
+    }
+
+    /// Cleveland's locally weighted lines with tricube weights, as `lowess` in R and statsmodels.
+    public struct Loess: Hashable, Sendable {
+        public var x: String
+        public var y: String
+        /// The share of a group's rows that each line is fitted to, above 0 and at most 1.
+        public var span: JSONNumber
+        /// How often rows far from the curve lose weight. 0 lets outliers count fully.
+        public var iterations: Int
+        /// Within the x values of the group: the curve says nothing beyond them.
+        public var places: Regression.Places
+
+        public init(x: String, y: String, span: JSONNumber, iterations: Int = 3, places: Regression.Places = .points(50)) {
+            self.x = x
+            self.y = y
+            self.span = span
+            self.iterations = iterations
+            self.places = places
+        }
+    }
+
+    /// All groups share the bins, which reach from the smallest to the largest value.
+    public struct Histogram: Hashable, Sendable {
+        public enum Bins: Hashable, Sendable {
+            case count(Int)
+            /// log₂ n + 1 bins, for roughly normal values.
+            case sturges
+            /// Bins 3.49 · s · n^(−1/3) wide.
+            case scott
+            /// Bins 2 · IQR · n^(−1/3) wide, which outliers don't disturb.
+            case freedmanDiaconis
+        }
+
+        public var column: String
+        /// The rules round the number of bins up, as NumPy does.
+        public var bins: Bins
+        public var closure: PivotDefinition.Bins.Closure
+
+        public init(of column: String, bins: Bins, closure: PivotDefinition.Bins.Closure = .leftClosed) {
+            self.column = column
+            self.bins = bins
+            self.closure = closure
+        }
+    }
+
+    /// One row per threshold from strict to lenient, after a first row at (0, 0) without a threshold.
+    public struct ReceiverOperatingCharacteristic: Hashable, Sendable {
+        /// Higher means more likely positive.
+        public var score: String
+        public var label: String
+        /// The label of the positive class. Every other label is negative.
+        public var positive: JSON
+
+        public init(score: String, label: String, positive: JSON) {
+            self.score = score
+            self.label = label
+            self.positive = positive
         }
     }
 
@@ -196,6 +266,8 @@ public struct StatisticsDefinition: Hashable, Sendable {
             case pearson
             /// Pearson's coefficient of the ranks. Equal values share their mean rank.
             case spearman
+            /// Kendall's τ-b, from the pairs of rows that agree on the order.
+            case kendall
         }
 
         public enum Missing: String, Hashable, Sendable, CaseIterable {

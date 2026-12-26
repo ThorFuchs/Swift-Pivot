@@ -113,6 +113,54 @@ struct ReferenceTests {
         })
         let spearman = try evaluate(#"{"version": 1, "op": "correlation", "columns": ["x", "y"], "method": "spearman", "missing": "refuse"}"#, rounded).table
         expectClose([spearman.doubles("correlation")[1]], [reference["spearman"]!.double])
+        let kendall = try evaluate(#"{"version": 1, "op": "correlation", "columns": ["x", "y"], "method": "kendall", "missing": "refuse"}"#, rounded).table
+        expectClose([kendall.doubles("correlation")[1]], [reference["kendall"]!.double])
+    }
+
+    @Test func polynomials() throws {
+        // Years, where powers of x would lose their digits.
+        let years = JSON.array(try reference["rows"]!.arrayValue!.map { row in
+            JSON.object(["x": .number(try .fromFiniteDouble(2000 + row["x"]!.double)), "y": row["y"]!])
+        })
+        for expected in reference["polynomials"]!.arrayValue! {
+            let degree = expected["degree"]!
+            for (band, name) in [("mean", "mean_ci"), ("prediction", "obs_ci")] {
+                let result = try evaluate(#"{"version": 1, "op": "regression", "x": "x", "y": "y", "degree": \#(degree), "at": [2001, 2010, 2021], "band": "\#(band)", "level": 0.9}"#, years)
+                expectClose(result.table.doubles("estimate"), expected["mean"]!.doubles)
+                expectClose(result.table.doubles("lower"), expected[name + "_lower"]!.doubles)
+                expectClose(result.table.doubles("upper"), expected[name + "_upper"]!.doubles)
+                for name in ["r-squared", "residual-standard-error"] { expectClose(result.groups.doubles(name), [expected[name]!.double]) }
+            }
+        }
+        let cubic = try evaluate(#"{"version": 1, "op": "regression", "x": "x", "y": "y", "degree": 3}"#).groups
+        expectClose(["intercept", "slope", "coefficient-2", "coefficient-3"].flatMap(cubic.doubles), reference["powers"]!.doubles)
+    }
+
+    @Test func loess() throws {
+        for expected in reference["loess"]!.arrayValue! {
+            let result = try evaluate(#"{"version": 1, "op": "loess", "x": "x", "y": "y", "span": \#(expected["span"]!), "iterations": \#(expected["iterations"]!), "points": 7}"#)
+            expectClose(result.table.doubles("estimate"), expected["estimate"]!.doubles)
+        }
+    }
+
+    @Test(arguments: ["sturges", "scott", "freedman-diaconis", "7"]) func histogram(bins: String) throws {
+        let expected = reference["histogram"]![bins]!, isCount = Int(bins) != nil
+        let result = try evaluate(#"{"version": 1, "op": "histogram", "column": "y", "bins": \#(isCount ? bins : "\"\(bins)\"")}"#).table
+        expectClose(result.doubles("lower") + [result.doubles("upper").last!], expected["edges"]!.doubles)
+        #expect(result.doubles("count") == expected["count"]!.doubles)
+        expectClose(result.doubles("density"), expected["density"]!.doubles)
+        #expect(result.rows.map(\.sourceRows.count) == expected["count"]!.doubles.map { Int($0) })
+    }
+
+    @Test func roc() throws {
+        let expected = reference["roc"]!
+        let result = try evaluate(#"{"version": 1, "op": "roc", "score": "s", "label": "l", "positive": true}"#, expected["rows"]!)
+        expectClose(result.table.doubles("false-positive-rate"), expected["false"]!.doubles)
+        expectClose(result.table.doubles("true-positive-rate"), expected["true"]!.doubles)
+        #expect(result.table[0, "threshold"] == nil && result.table[0, "precision"] == nil)
+        #expect(result.table.rows.dropFirst().map { $0.values[0]!.double } == expected["thresholds"]!.doubles)
+        expectClose(result.groups.doubles("area-under-curve"), [expected["auc"]!.double])
+        #expect(Set(result.table.rows.flatMap(\.sourceRows)) == Set(0..<40))
     }
 
     @Test(arguments: PivotDefinition.QuantileMethod.allCases) func quantiles(method: PivotDefinition.QuantileMethod) throws {
@@ -239,7 +287,48 @@ struct EstimationTests {
         #expect(result.groups[0, "residual-standard-error"] == nil)
     }
 
+    @Test func binsAreClosedAsDeclared() throws {
+        let rows = #"[{"g": 1, "v": 0}, {"g": 1, "v": 1}, {"g": 2, "v": 1}, {"g": 2, "v": 2}, {"g": 2}]"#
+        func counts(_ closure: String) throws -> [Double] {
+            try evaluate(#"{"version": 1, "op": "histogram", "column": "v", "bins": 2, "closure": "\#(closure)", "within": ["g"]}"#, rows).table.doubles("count")
+        }
+        #expect(try counts("left-closed-right-open-last-closed") == [1, 1, 0, 2])
+        #expect(try counts("left-open-right-closed-first-closed") == [2, 0, 1, 1])
+    }
+
+    @Test func loessSurvivesRowsAtOnePlace() throws {
+        let rows = #"[{"x": 1, "y": 2}, {"x": 1, "y": 4}, {"x": 1, "y": 3}, {"x": 5, "y": 9}, {"x": 5, "y": 9}, {"x": 5, "y": 9}]"#
+        let result = try evaluate(#"{"version": 1, "op": "loess", "x": "x", "y": "y", "span": 0.5, "at": [1, 5]}"#, rows).table
+        #expect(result.doubles("estimate") == [3, 9])
+        expectFailure(.outsideDomain, at: "at[0]", #"{"version": 1, "op": "loess", "x": "x", "y": "y", "span": 0.5, "at": [6]}"#, rows)
+    }
+
+    @Test func kendallCountsLikeAllPairs() {
+        var random = SeededRandom(seed: 5)
+        for count in 2..<40 {
+            let x = (0..<count).map { _ in Double(random.index(below: 7)) }, y = (0..<count).map { _ in Double(random.index(below: 5)) }
+            var (sum, tiedX, tiedY) = (0.0, 0.0, 0.0)
+            for a in 0..<count {
+                for b in 0..<a {
+                    sum += (x[a] - x[b]).sign(y[a] - y[b])
+                    tiedX += x[a] == x[b] ? 0 : 1
+                    tiedY += y[a] == y[b] ? 0 : 1
+                }
+            }
+            let expected = tiedX * tiedY == 0 ? nil : sum / (tiedX * tiedY).squareRoot()
+            let value = kendall(x, y)
+            #expect((value == nil) == (expected == nil))
+            if let value, let expected { #expect(abs(value - expected) < 1e-12) }
+        }
+    }
+
     @Test func mistakesAreNamed() {
+        expectFailure(.contradiction, at: "degree", #"{"version": 1, "op": "regression", "x": "x", "y": "y", "degree": 6}"#)
+        expectFailure(.tooFewValues, #"{"version": 1, "op": "regression", "x": "v", "y": "v", "degree": 2}"#, #"[{"v": 1}, {"v": 2}, {"v": 2}]"#)
+        expectFailure(.contradiction, at: "span", #"{"version": 1, "op": "loess", "x": "x", "y": "y", "span": 1.1}"#)
+        expectFailure(.tooFewValues, #"{"version": 1, "op": "loess", "x": "x", "y": "y", "span": 0.04}"#)
+        expectFailure(.tooFewValues, at: "bins", #"{"version": 1, "op": "histogram", "column": "v", "bins": "freedman-diaconis"}"#, #"[{"v": 1}, {"v": 1}, {"v": 1}, {"v": 1}, {"v": 9}]"#)
+        expectFailure(.tooFewValues, #"{"version": 1, "op": "roc", "score": "x", "label": "w", "positive": 100}"#)
         expectFailure(.unknownColumn, at: "column", #"{"version": 1, "op": "density", "column": "z", "bandwidth": 1}"#)
         expectFailure(.tooFewValues, at: "within", #"{"version": 1, "op": "interval", "column": "v", "method": "mean-t", "level": 0.95, "within": ["g"]}"#, #"[{"g": 1, "v": 1}, {"g": 1, "v": 2}, {"g": 2, "v": 1}]"#)
         expectFailure(.tooFewValues, at: "rows", #"{"version": 1, "op": "density", "column": "v", "bandwidth": "silverman"}"#, #"[{"v": 1}, {"v": 1}]"#)
@@ -279,6 +368,11 @@ struct EstimationTests {
         #"{"version": 1, "op": "quantile", "column": "v", "against": {"column": "w"}, "points": 2, "method": "inverse-cdf-r1"}"#,
         #"{"version": 1, "op": "correlation", "columns": ["a", "b"], "method": "spearman", "missing": "complete-pairs"}"#,
         #"{"version": 1, "op": "sampling", "column": "v", "method": "bootstrap", "frames": 20, "size": 5, "seed": 1}"#,
+        #"{"version": 1, "op": "regression", "x": "a", "y": "b", "degree": 3, "points": 2}"#,
+        #"{"version": 1, "op": "loess", "x": "a", "y": "b", "span": 0.5, "iterations": 0, "at": [1]}"#,
+        #"{"version": 1, "op": "histogram", "column": "v", "bins": "scott", "closure": "left-open-right-closed-first-closed"}"#,
+        #"{"version": 1, "op": "histogram", "column": "v", "bins": 12, "closure": "left-closed-right-open-last-closed", "within": ["g"]}"#,
+        #"{"version": 1, "op": "roc", "score": "s", "label": "l", "positive": "spam"}"#,
     ]) func jsonRoundTrip(text: String) throws {
         let json = try JSON.parse(text)
         let definition = try StatisticsDefinition(json: json)
@@ -294,4 +388,9 @@ struct EstimationTests {
         }
         await #expect(throws: CancellationError.self) { try await task.value }
     }
+}
+
+extension Double {
+    /// Whether this and another difference point the same way: 1, −1, or 0 if either is 0.
+    fileprivate func sign(_ other: Double) -> Double { self * other == 0 ? 0 : self * other > 0 ? 1 : -1 }
 }
