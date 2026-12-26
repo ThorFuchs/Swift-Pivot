@@ -329,6 +329,14 @@ def pretty(value, indent=0, used=0, width=62):
     if (indent and len(line) + indent + used < width) or not isinstance(value, (dict, list)):
         return line
     inner = ' ' * (indent + 2)
+    if isinstance(value, dict) and indent > 2:
+        # A step of a list: as many members as fit into each line.
+        lines = ['']
+        for part in (f'{json.dumps(k)}: {dump(v)}, ' for k, v in value.items()):
+            if lines[-1] and len(lines[-1] + part) + indent > width:
+                lines.append('')
+            lines[-1] += part
+        return '{' + ('\n' + ' ' * (indent + 1)).join(line.rstrip() for line in lines).rstrip(',') + '}'
     if isinstance(value, dict):
         items = [f'{json.dumps(k)}: {pretty(v, indent + 2, len(k) + 4, width)}' for k, v in value.items()]
     else:
