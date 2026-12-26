@@ -39,7 +39,7 @@ public struct StatisticsDefinition: Hashable, Sendable {
         case loess(Loess)
         /// Equally wide bins whose number follows a rule: `lower`, `upper`, `count`, `share`, `density`.
         case histogram(Histogram)
-        /// How well a score tells two classes apart: `threshold`,
+        /// How well a score tells two classes apart: `order` from 0, `threshold`,
         /// `false-positive-rate`, `true-positive-rate`, `precision`.
         case roc(ReceiverOperatingCharacteristic)
         /// Two distributions at the same probabilities: `probability`, `x` for the reference, `y`.

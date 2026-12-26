@@ -650,10 +650,10 @@ private struct Estimation {
             guard positives > 0, negatives > 0 else { throw tooFew(group, "rows with the label \(roc.positive) and rows with another") }
             scores.sort { ($1.score, $0.row) < ($0.score, $1.row) }
             try reserve(Set(scores.map(\.score)).count + 1)
-            lines.append(Line(group: index, values: [nil, integer(0), integer(0), nil], rows: []))
+            lines.append(Line(group: index, values: [integer(0), nil, integer(0), integer(0), nil], rows: []))
             // Twice the area in units of one positive and one negative row, so that it stays a whole number.
             var (hits, alarms, area) = (0, 0, 0.0)
-            var start = 0
+            var (start, order) = (0, 0)
             while start < scores.count {
                 var end = start
                 while end < scores.count, scores[end].score == scores[start].score { end += 1 }
@@ -661,8 +661,9 @@ private struct Estimation {
                 area += Double(end - start - found) * Double(2 * hits + found)
                 hits += found
                 alarms += end - start - found
+                order += 1
                 try lines.append(Line(group: index, values: [
-                    json(scores[start].score), json(Double(alarms) / Double(negatives)), json(Double(hits) / Double(positives)),
+                    integer(order), json(scores[start].score), json(Double(alarms) / Double(negatives)), json(Double(hits) / Double(positives)),
                     json(Double(hits) / Double(end)),
                 ], rows: scores[start..<end].map(\.row)))
                 start = end
@@ -674,7 +675,7 @@ private struct Estimation {
             column.name = name
             return column
         }
-        return try finish([column("threshold", .dimension, unit: facts[roc.score]?.unit), column("false-positive-rate"), column("true-positive-rate"),
+        return try finish([column("order", .dimension, isRounded: false), column("threshold", .dimension, unit: facts[roc.score]?.unit), column("false-positive-rate"), column("true-positive-rate"),
                            column("precision")],
                           fitted: [countColumn, count("positives"), count("negatives"), column("area-under-curve")],
                           method: "Receiver operating characteristic of \(roc.score) for \(roc.label) \(roc.positive.stringValue ?? roc.positive.description)")

@@ -158,7 +158,7 @@ struct ReferenceTests {
         expectClose(result.table.doubles("false-positive-rate"), expected["false"]!.doubles)
         expectClose(result.table.doubles("true-positive-rate"), expected["true"]!.doubles)
         #expect(result.table[0, "threshold"] == nil && result.table[0, "precision"] == nil)
-        #expect(result.table.rows.dropFirst().map { $0.values[0]!.double } == expected["thresholds"]!.doubles)
+        #expect(result.table.rows.dropFirst().map { $0.values[1]!.double } == expected["thresholds"]!.doubles)
         expectClose(result.groups.doubles("area-under-curve"), [expected["auc"]!.double])
         #expect(Set(result.table.rows.flatMap(\.sourceRows)) == Set(0..<40))
     }
