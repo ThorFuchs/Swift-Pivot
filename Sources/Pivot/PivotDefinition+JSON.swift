@@ -179,8 +179,8 @@ extension PivotDefinition.Derivation {
         switch op {
         case "bin":
             let division: PivotDefinition.Bins.Division
-            if let edges = members.optional("edges") {
-                division = try .edges((edges.arrayValue ?? []).enumerated().map { index, edge in
+            if members.optional("edges") != nil {
+                division = try .edges(members.array("edges").enumerated().map { index, edge in
                     guard let number = edge.numberValue else {
                         throw PivotError(.malformedDefinition, at: "\(path).edges[\(index)]", "An edge has to be a number.")
                     }
@@ -211,6 +211,7 @@ extension PivotDefinition.Derivation {
                 operation = try .daysSince(.column(members.name("with")))
             }
         case "recode":
+            _ = try members.required("values")
             let recodings = try members.list("values") { json, path -> Recoding in
                 let recoding = try Members(json, at: path)
                 let read = try Recoding(recoding.array("from"), as: recoding.required("as"))
@@ -328,8 +329,8 @@ extension PivotDefinition.Measure {
         case "mean": operation = .mean
         case "min": operation = .min
         case "max": operation = .max
-        case "first": operation = try .first(by: members.list("order", PivotDefinition.SortKey.init))
-        case "last": operation = try .last(by: members.list("order", PivotDefinition.SortKey.init))
+        case "first": operation = try .first(by: members.requiredOrder())
+        case "last": operation = try .last(by: members.requiredOrder())
         case "list": operation = .list
         case "median": operation = .median
         case "quantile": operation = try .quantile(probability: members.number("probability"), members.requiredChoice("method"))
@@ -339,7 +340,8 @@ extension PivotDefinition.Measure {
         case "upper-whisker": operation = try .upperWhisker(reach: members.number("reach"), members.requiredChoice("method"))
         default: throw members.unknown(op, for: "op")
         }
-        try self.init(members.name("as"), operation, of: members.optionalName("column"), weight: members.optionalName("weight"),
+        let column = try operation == .count ? members.optionalName("column") : members.name("column")
+        try self.init(members.name("as"), operation, of: column, weight: members.optionalName("weight"),
                       filter: members.list("filter", PivotDefinition.Condition.init),
                       empty: members.optional("empty") == nil ? nil : members.number("empty"))
         try members.finish()
@@ -503,6 +505,7 @@ extension PivotDefinition.Calculation.Normalization {
         case "largest": self = .largest
         case "z-score": self = try .zScore(members.requiredChoice("of"))
         case "domains":
+            _ = try members.required("domains")
             self = try .domains(members.list("domains") { json, path in
                 let domain = try Members(json, at: path)
                 let read = try PivotDefinition.Calculation.Domain(
@@ -609,6 +612,13 @@ extension PivotDefinition.Top {
         ]
         if let others { members.append(("others", .string(others))) }
         return .members(members)
+    }
+}
+
+extension Members {
+    fileprivate func requiredOrder() throws -> [PivotDefinition.SortKey] {
+        _ = try required("order")
+        return try list("order", PivotDefinition.SortKey.init)
     }
 }
 

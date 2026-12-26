@@ -1,0 +1,1506 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://thorfuchs.github.io/Swift-Pivot/pipeline.schema.json",
+  "title": "Swift-Pivot pipeline",
+  "description": "Definitions that run one after the other, each on the table of the one before.",
+  "type": "object",
+  "properties": {
+    "version": {"const": 1},
+    "digits": {"type": "integer", "minimum": 1, "description": "No step rounds to more significant digits than this; 15 fit into a Double"},
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {"type": "object", "properties": {"pivot": {"$ref": "#/$defs/pivot"}}, "required": ["pivot"], "additionalProperties": false},
+          {
+            "type": "object",
+            "properties": {"statistics": {"$ref": "#/$defs/statistics"}},
+            "required": ["statistics"],
+            "additionalProperties": false
+          }
+        ]
+      }
+    }
+  },
+  "required": ["version", "steps"],
+  "additionalProperties": false,
+  "$defs": {
+    "name": {"type": "string", "minLength": 1},
+    "sortKey": {
+      "anyOf": [
+        {"type": "string"},
+        {
+          "type": "object",
+          "properties": {"column": {"$ref": "#/$defs/name"}, "order": {"enum": ["ascending", "descending"]}},
+          "required": ["column"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "condition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "column": {"$ref": "#/$defs/name"},
+            "op": {"enum": ["equals", "not-equals", "less", "at-most", "greater", "at-least"]},
+            "value": {}
+          },
+          "required": ["column", "op", "value"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"column": {"$ref": "#/$defs/name"}, "op": {"const": "in"}, "values": {"type": "array", "items": {}}},
+          "required": ["column", "op", "values"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"column": {"$ref": "#/$defs/name"}, "op": {"enum": ["present", "missing"]}},
+          "required": ["column", "op"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"any": {"type": "array", "items": {"$ref": "#/$defs/condition"}}},
+          "required": ["any"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"all": {"type": "array", "items": {"$ref": "#/$defs/condition"}}},
+          "required": ["all"],
+          "additionalProperties": false
+        },
+        {"type": "object", "properties": {"not": {"$ref": "#/$defs/condition"}}, "required": ["not"], "additionalProperties": false}
+      ]
+    },
+    "derivation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "Declared bins",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "bin"},
+            "column": {"$ref": "#/$defs/name"},
+            "edges": {"type": "array", "items": {"type": "number"}},
+            "closure": {"enum": ["left-closed-right-open-last-closed", "left-open-right-closed-first-closed"]},
+            "outside": {"enum": ["reject", "drop"], "description": "What to do with a value beyond the edges"},
+            "lower": {"$ref": "#/$defs/name", "description": "Name of the column with the lower edge"},
+            "upper": {"$ref": "#/$defs/name", "description": "Name of the column with the upper edge"}
+          },
+          "required": ["as", "op", "column", "edges"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Equally wide bins",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "bin"},
+            "column": {"$ref": "#/$defs/name"},
+            "width": {"type": "number"},
+            "origin": {"type": "number"},
+            "closure": {"enum": ["left-closed-right-open-last-closed", "left-open-right-closed-first-closed"]},
+            "outside": {"enum": ["reject", "drop"], "description": "What to do with a value beyond the edges"},
+            "lower": {"$ref": "#/$defs/name", "description": "Name of the column with the lower edge"},
+            "upper": {"$ref": "#/$defs/name", "description": "Name of the column with the upper edge"}
+          },
+          "required": ["as", "op", "column", "width"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A calendar part of an ISO 8601 date",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "date-part"},
+            "column": {"$ref": "#/$defs/name"},
+            "part": {
+              "enum": ["year", "quarter", "month", "week", "day", "month-of-year", "weekday", "hour", "day-of-month", "day-of-year", "week-of-year"]
+            }
+          },
+          "required": ["as", "op", "column", "part"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The sum",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "add"},
+            "column": {"$ref": "#/$defs/name"},
+            "with": {"anyOf": [{"$ref": "#/$defs/name", "description": "Another column"}, {"type": "number", "description": "A constant"}]}
+          },
+          "required": ["as", "op", "column", "with"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The difference",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "subtract"},
+            "column": {"$ref": "#/$defs/name"},
+            "with": {"anyOf": [{"$ref": "#/$defs/name", "description": "Another column"}, {"type": "number", "description": "A constant"}]}
+          },
+          "required": ["as", "op", "column", "with"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The product",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "multiply"},
+            "column": {"$ref": "#/$defs/name"},
+            "with": {"anyOf": [{"$ref": "#/$defs/name", "description": "Another column"}, {"type": "number", "description": "A constant"}]}
+          },
+          "required": ["as", "op", "column", "with"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The quotient; dividing by 0 gives no value",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "divide"},
+            "column": {"$ref": "#/$defs/name"},
+            "with": {"anyOf": [{"$ref": "#/$defs/name", "description": "Another column"}, {"type": "number", "description": "A constant"}]}
+          },
+          "required": ["as", "op", "column", "with"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Without its sign",
+          "properties": {"as": {"$ref": "#/$defs/name"}, "op": {"const": "absolute"}, "column": {"$ref": "#/$defs/name"}},
+          "required": ["as", "op", "column"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The nearest multiple of `to`, or the next one down or up",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "round"},
+            "column": {"$ref": "#/$defs/name"},
+            "to": {"type": "number"},
+            "rounding": {"enum": ["nearest", "down", "up", "exact"]}
+          },
+          "required": ["as", "op", "column", "to"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Calendar days since another date",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "days-since"},
+            "column": {"$ref": "#/$defs/name"},
+            "with": {
+              "anyOf": [
+                {"$ref": "#/$defs/name", "description": "A column with dates"},
+                {"type": "object", "properties": {"date": {"$ref": "#/$defs/name"}}, "required": ["date"], "additionalProperties": false}
+              ]
+            }
+          },
+          "required": ["as", "op", "column", "with"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Other values for the ones listed",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "recode"},
+            "column": {"$ref": "#/$defs/name"},
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {"from": {"type": "array", "items": {}}, "as": {}},
+                "required": ["from", "as"],
+                "additionalProperties": false
+              }
+            },
+            "unlisted": {
+              "anyOf": [
+                {"enum": ["reject", "keep"]},
+                {"type": "object", "properties": {"as": {}}, "required": ["as"], "additionalProperties": false}
+              ]
+            }
+          },
+          "required": ["as", "op", "column", "values"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "One text from several columns; what is missing is left out",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "join"},
+            "column": {"$ref": "#/$defs/name"},
+            "separator": {"type": "string"},
+            "with": {"type": "array", "items": {"type": "string"}}
+          },
+          "required": ["as", "op", "column", "separator"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A text such as 12.5 as a number",
+          "properties": {"as": {"$ref": "#/$defs/name"}, "op": {"const": "number"}, "column": {"$ref": "#/$defs/name"}},
+          "required": ["as", "op", "column"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "measure": {
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "Rows, or values with a column",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "count"},
+            "column": {"$ref": "#/$defs/name"},
+            "filter": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "description": "Only these rows of the group count"},
+            "empty": {"type": "number", "description": "Instead of no value"}
+          },
+          "required": ["as", "op"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Different values",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "count-distinct"},
+            "column": {"$ref": "#/$defs/name"},
+            "filter": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "description": "Only these rows of the group count"},
+            "empty": {"type": "number", "description": "Instead of no value"}
+          },
+          "required": ["as", "op", "column"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The total",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "sum"},
+            "column": {"$ref": "#/$defs/name"},
+            "filter": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "description": "Only these rows of the group count"},
+            "empty": {"type": "number", "description": "Instead of no value"}
+          },
+          "required": ["as", "op", "column"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The average",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "mean"},
+            "column": {"$ref": "#/$defs/name"},
+            "weight": {"$ref": "#/$defs/name", "description": "How much each row counts"},
+            "filter": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "description": "Only these rows of the group count"},
+            "empty": {"type": "number", "description": "Instead of no value"}
+          },
+          "required": ["as", "op", "column"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The smallest value",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "min"},
+            "column": {"$ref": "#/$defs/name"},
+            "filter": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "description": "Only these rows of the group count"},
+            "empty": {"type": "number", "description": "Instead of no value"}
+          },
+          "required": ["as", "op", "column"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The largest value",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "max"},
+            "column": {"$ref": "#/$defs/name"},
+            "filter": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "description": "Only these rows of the group count"},
+            "empty": {"type": "number", "description": "Instead of no value"}
+          },
+          "required": ["as", "op", "column"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The value of the row that comes first",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "first"},
+            "column": {"$ref": "#/$defs/name"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}},
+            "filter": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "description": "Only these rows of the group count"},
+            "empty": {"type": "number", "description": "Instead of no value"}
+          },
+          "required": ["as", "op", "column", "order"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The value of the row that comes last",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "last"},
+            "column": {"$ref": "#/$defs/name"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}},
+            "filter": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "description": "Only these rows of the group count"},
+            "empty": {"type": "number", "description": "Instead of no value"}
+          },
+          "required": ["as", "op", "column", "order"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The different values, ascending",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "list"},
+            "column": {"$ref": "#/$defs/name"},
+            "filter": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "description": "Only these rows of the group count"},
+            "empty": {"type": "number", "description": "Instead of no value"}
+          },
+          "required": ["as", "op", "column"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The middle value",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "median"},
+            "column": {"$ref": "#/$defs/name"},
+            "filter": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "description": "Only these rows of the group count"},
+            "empty": {"type": "number", "description": "Instead of no value"}
+          },
+          "required": ["as", "op", "column"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The value at a probability",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "quantile"},
+            "column": {"$ref": "#/$defs/name"},
+            "probability": {"type": "number"},
+            "method": {"enum": ["inverse-cdf-r1", "weibull-r6", "linear-r7"]},
+            "filter": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "description": "Only these rows of the group count"},
+            "empty": {"type": "number", "description": "Instead of no value"}
+          },
+          "required": ["as", "op", "column", "probability", "method"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The variance",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "variance"},
+            "column": {"$ref": "#/$defs/name"},
+            "of": {"enum": ["sample", "population"]},
+            "filter": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "description": "Only these rows of the group count"},
+            "empty": {"type": "number", "description": "Instead of no value"}
+          },
+          "required": ["as", "op", "column", "of"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The standard deviation",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "standard-deviation"},
+            "column": {"$ref": "#/$defs/name"},
+            "of": {"enum": ["sample", "population"]},
+            "filter": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "description": "Only these rows of the group count"},
+            "empty": {"type": "number", "description": "Instead of no value"}
+          },
+          "required": ["as", "op", "column", "of"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The smallest value within `reach` interquartile ranges of the lower quartile",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "lower-whisker"},
+            "column": {"$ref": "#/$defs/name"},
+            "reach": {"type": "number"},
+            "method": {"enum": ["inverse-cdf-r1", "weibull-r6", "linear-r7"]},
+            "filter": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "description": "Only these rows of the group count"},
+            "empty": {"type": "number", "description": "Instead of no value"}
+          },
+          "required": ["as", "op", "column", "reach", "method"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The largest value within `reach` interquartile ranges of the upper quartile",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "upper-whisker"},
+            "column": {"$ref": "#/$defs/name"},
+            "reach": {"type": "number"},
+            "method": {"enum": ["inverse-cdf-r1", "weibull-r6", "linear-r7"]},
+            "filter": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "description": "Only these rows of the group count"},
+            "empty": {"type": "number", "description": "Instead of no value"}
+          },
+          "required": ["as", "op", "column", "reach", "method"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "calculation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "Part of the total",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "share"},
+            "column": {"$ref": "#/$defs/name"},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Running result",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "cumulative"},
+            "column": {"$ref": "#/$defs/name"},
+            "function": {"enum": ["sum", "min", "max", "product", "share"]},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The place",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "rank"},
+            "column": {"$ref": "#/$defs/name"},
+            "from": {"enum": ["largest", "smallest"]},
+            "ties": {"enum": ["skip", "dense", "mean", "distinct"]},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Compared to another row or column, by default the previous row",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "difference"},
+            "column": {"$ref": "#/$defs/name"},
+            "to": {
+              "anyOf": [
+                {"enum": ["previous", "first"]},
+                {"type": "object", "properties": {"previous": {"type": "integer"}}, "required": ["previous"], "additionalProperties": false},
+                {"type": "object", "properties": {"row": {"$ref": "#/$defs/condition"}}, "required": ["row"], "additionalProperties": false},
+                {
+                  "type": "object",
+                  "properties": {"column": {"$ref": "#/$defs/name"}},
+                  "required": ["column"],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Divided by another row or column",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "ratio"},
+            "column": {"$ref": "#/$defs/name"},
+            "to": {
+              "anyOf": [
+                {"enum": ["previous", "first"]},
+                {"type": "object", "properties": {"previous": {"type": "integer"}}, "required": ["previous"], "additionalProperties": false},
+                {"type": "object", "properties": {"row": {"$ref": "#/$defs/condition"}}, "required": ["row"], "additionalProperties": false},
+                {
+                  "type": "object",
+                  "properties": {"column": {"$ref": "#/$defs/name"}},
+                  "required": ["column"],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "to"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A moving result",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "window"},
+            "column": {"$ref": "#/$defs/name"},
+            "function": {"enum": ["count", "sum", "mean", "min", "max", "median"]},
+            "preceding": {"type": "integer"},
+            "following": {"type": "integer"},
+            "partial": {"type": "boolean", "description": "Whether windows at the ends may be shorter"},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "function"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "From 0 for the smallest to 1 for the largest",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "normalize"},
+            "column": {"$ref": "#/$defs/name"},
+            "method": {"const": "min-max"},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "method"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Divided by the largest",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "normalize"},
+            "column": {"$ref": "#/$defs/name"},
+            "method": {"const": "largest"},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "method"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Standard deviations from the mean",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "normalize"},
+            "column": {"$ref": "#/$defs/name"},
+            "method": {"const": "z-score"},
+            "of": {"enum": ["sample", "population"]},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "method", "of"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "On declared scales, which may run backwards",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "normalize"},
+            "column": {"$ref": "#/$defs/name"},
+            "method": {"const": "domains"},
+            "domains": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {"zero": {"type": "number"}, "one": {"type": "number"}, "for": {"type": "array", "items": {}}},
+                "required": ["zero", "one"],
+                "additionalProperties": false
+              }
+            },
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "method", "domains"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Whole units by the largest remainder",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "allocate"},
+            "column": {"$ref": "#/$defs/name"},
+            "units": {"type": "integer"},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "units"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "One unit per size",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "allocate"},
+            "column": {"$ref": "#/$defs/name"},
+            "unitSize": {"type": "number"},
+            "rounding": {"enum": ["nearest", "down", "up", "exact"]},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "unitSize", "rounding"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The sum",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "add"},
+            "column": {"$ref": "#/$defs/name"},
+            "with": {"anyOf": [{"$ref": "#/$defs/name", "description": "Another column"}, {"type": "number", "description": "A constant"}]},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "with"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The difference",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "subtract"},
+            "column": {"$ref": "#/$defs/name"},
+            "with": {"anyOf": [{"$ref": "#/$defs/name", "description": "Another column"}, {"type": "number", "description": "A constant"}]},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "with"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The product",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "multiply"},
+            "column": {"$ref": "#/$defs/name"},
+            "with": {"anyOf": [{"$ref": "#/$defs/name", "description": "Another column"}, {"type": "number", "description": "A constant"}]},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "with"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The quotient; dividing by 0 gives no value",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "divide"},
+            "column": {"$ref": "#/$defs/name"},
+            "with": {"anyOf": [{"$ref": "#/$defs/name", "description": "Another column"}, {"type": "number", "description": "A constant"}]},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "with"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Without its sign",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "absolute"},
+            "column": {"$ref": "#/$defs/name"},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The nearest multiple of `to`, or the next one down or up",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "round"},
+            "column": {"$ref": "#/$defs/name"},
+            "to": {"type": "number"},
+            "rounding": {"enum": ["nearest", "down", "up", "exact"]},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "to"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Gaps get the value before",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "fill"},
+            "column": {"$ref": "#/$defs/name"},
+            "method": {"const": "previous"},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "method"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Gaps get the value after",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "fill"},
+            "column": {"$ref": "#/$defs/name"},
+            "method": {"const": "next"},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "method"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Gaps get values between their neighbours",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "fill"},
+            "column": {"$ref": "#/$defs/name"},
+            "method": {"const": "linear"},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "method"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Gaps get a constant",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "fill"},
+            "column": {"$ref": "#/$defs/name"},
+            "method": {"const": "value"},
+            "value": {"type": "number"},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "method", "value"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Exponential smoothing",
+          "properties": {
+            "as": {"$ref": "#/$defs/name"},
+            "op": {"const": "smooth"},
+            "column": {"$ref": "#/$defs/name"},
+            "factor": {"type": "number"},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each combination of these is calculated for itself"},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}}
+          },
+          "required": ["as", "op", "column", "factor"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "pivot": {
+      "type": "object",
+      "description": "A PivotDefinition. The steps run in the order listed here",
+      "properties": {
+        "version": {"const": 1},
+        "unpivot": {
+          "type": "object",
+          "description": "Turns columns into rows",
+          "properties": {
+            "columns": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"column": {"$ref": "#/$defs/name"}, "as": {}},
+                    "required": ["column", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "name": {"$ref": "#/$defs/name"},
+            "value": {"$ref": "#/$defs/name"}
+          },
+          "required": ["columns", "name", "value"],
+          "additionalProperties": false
+        },
+        "filter": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "description": "Keeps rows"},
+        "derive": {"type": "array", "items": {"$ref": "#/$defs/derivation"}, "description": "Adds columns"},
+        "groupBy": {"type": "array", "items": {"type": "string"}, "description": "One row per combination"},
+        "measures": {"type": "array", "items": {"$ref": "#/$defs/measure"}, "description": "What to compute per group"},
+        "select": {"type": "array", "items": {"type": "string"}, "description": "Instead of grouping: passes columns through row by row"},
+        "complete": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {"type": "string"},
+              {
+                "type": "object",
+                "properties": {"column": {"$ref": "#/$defs/name"}, "values": {"type": "array", "items": {}}},
+                "required": ["column", "values"],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "description": "Adds the combinations that don't occur"
+        },
+        "pivot": {
+          "type": "object",
+          "description": "Turns the values of one dimension into columns",
+          "properties": {
+            "column": {"$ref": "#/$defs/name"},
+            "value": {"$ref": "#/$defs/name"},
+            "rows": {"type": "array", "items": {"type": "string"}},
+            "values": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"value": {}, "as": {"$ref": "#/$defs/name"}},
+                    "required": ["value", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            }
+          },
+          "required": ["column", "value"],
+          "additionalProperties": false
+        },
+        "calculate": {"type": "array", "items": {"$ref": "#/$defs/calculation"}, "description": "Computes across result rows"},
+        "having": {"type": "array", "items": {"$ref": "#/$defs/condition"}, "description": "Keeps result rows"},
+        "top": {
+          "type": "object",
+          "description": "The largest members of a dimension",
+          "properties": {
+            "column": {"$ref": "#/$defs/name"},
+            "count": {"type": "integer"},
+            "by": {"$ref": "#/$defs/name"},
+            "others": {"$ref": "#/$defs/name"}
+          },
+          "required": ["column", "count", "by"],
+          "additionalProperties": false
+        },
+        "sort": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}},
+        "limit": {"type": "integer"},
+        "sequence": {
+          "type": "object",
+          "description": "The equal steps in which a value moved",
+          "properties": {
+            "column": {"$ref": "#/$defs/name"},
+            "step": {"type": "number"},
+            "reversal": {"type": "integer"},
+            "within": {"type": "array", "items": {"type": "string"}},
+            "order": {"type": "array", "items": {"$ref": "#/$defs/sortKey"}},
+            "start": {"type": "number"},
+            "index": {"$ref": "#/$defs/name"},
+            "open": {"$ref": "#/$defs/name"},
+            "close": {"$ref": "#/$defs/name"}
+          },
+          "required": ["column", "step", "reversal"],
+          "additionalProperties": false
+        },
+        "expand": {
+          "type": "object",
+          "description": "Repeats a row as often as a column says",
+          "properties": {
+            "by": {"$ref": "#/$defs/name"},
+            "position": {"$ref": "#/$defs/name"},
+            "within": {"type": "array", "items": {"type": "string"}},
+            "grid": {
+              "type": "object",
+              "properties": {"columns": {"type": "integer"}, "row": {"$ref": "#/$defs/name"}, "column": {"$ref": "#/$defs/name"}},
+              "required": ["columns"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["by"],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {"type": "string"},
+              {
+                "type": "object",
+                "properties": {"column": {"$ref": "#/$defs/name"}, "as": {"$ref": "#/$defs/name"}},
+                "required": ["column", "as"],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "description": "Chooses, orders and renames the columns"
+        },
+        "digits": {"type": "integer", "description": "Significant digits where a result has to be rounded, by default 34"}
+      },
+      "additionalProperties": false
+    },
+    "statistics": {
+      "description": "A StatisticsDefinition",
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "A smooth density of one column",
+          "properties": {
+            "op": {"const": "density"},
+            "column": {"$ref": "#/$defs/name"},
+            "bandwidth": {"anyOf": [{"type": "number"}, {"enum": ["silverman", "scott"]}]},
+            "weight": {"$ref": "#/$defs/name"},
+            "points": {"type": "integer"},
+            "from": {"type": "number"},
+            "to": {"type": "number"},
+            "reference": {"const": "normal"},
+            "version": {"const": 1},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each group is estimated for itself"},
+            "output": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"column": {"$ref": "#/$defs/name"}, "as": {"$ref": "#/$defs/name"}},
+                    "required": ["column", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "digits": {"type": "integer", "description": "Significant digits, by default 12"}
+          },
+          "required": ["op", "column", "bandwidth"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "The density of two columns together",
+          "properties": {
+            "op": {"const": "density"},
+            "x": {"$ref": "#/$defs/name"},
+            "y": {"$ref": "#/$defs/name"},
+            "bandwidth": {
+              "anyOf": [
+                {"enum": ["scott"]},
+                {
+                  "type": "object",
+                  "properties": {"x": {"type": "number"}, "y": {"type": "number"}},
+                  "required": ["x", "y"],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "weight": {"$ref": "#/$defs/name"},
+            "points": {"type": "integer"},
+            "version": {"const": 1},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each group is estimated for itself"},
+            "output": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"column": {"$ref": "#/$defs/name"}, "as": {"$ref": "#/$defs/name"}},
+                    "required": ["column", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "digits": {"type": "integer", "description": "Significant digits, by default 12"}
+          },
+          "required": ["op", "x", "y", "bandwidth"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "An estimate and its interval",
+          "properties": {
+            "op": {"const": "interval"},
+            "column": {"$ref": "#/$defs/name"},
+            "method": {"enum": ["mean-t", "prediction-t", "proportion-wilson"]},
+            "level": {"type": "number"},
+            "version": {"const": 1},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each group is estimated for itself"},
+            "output": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"column": {"$ref": "#/$defs/name"}, "as": {"$ref": "#/$defs/name"}},
+                    "required": ["column", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "digits": {"type": "integer", "description": "Significant digits, by default 12"}
+          },
+          "required": ["op", "column", "method", "level"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "An estimate and its interval from resampled rows",
+          "properties": {
+            "op": {"const": "interval"},
+            "column": {"$ref": "#/$defs/name"},
+            "method": {"enum": ["mean-bootstrap", "median-bootstrap"]},
+            "resamples": {"type": "integer"},
+            "seed": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+            "level": {"type": "number"},
+            "version": {"const": 1},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each group is estimated for itself"},
+            "output": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"column": {"$ref": "#/$defs/name"}, "as": {"$ref": "#/$defs/name"}},
+                    "required": ["column", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "digits": {"type": "integer", "description": "Significant digits, by default 12"}
+          },
+          "required": ["op", "column", "method", "resamples", "seed", "level"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A least-squares line or polynomial with a band",
+          "properties": {
+            "op": {"const": "regression"},
+            "x": {"$ref": "#/$defs/name"},
+            "y": {"$ref": "#/$defs/name"},
+            "band": {"enum": ["mean", "prediction"]},
+            "level": {"type": "number"},
+            "degree": {"type": "integer"},
+            "points": {"type": "integer"},
+            "version": {"const": 1},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each group is estimated for itself"},
+            "output": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"column": {"$ref": "#/$defs/name"}, "as": {"$ref": "#/$defs/name"}},
+                    "required": ["column", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "digits": {"type": "integer", "description": "Significant digits, by default 12"}
+          },
+          "required": ["op", "x", "y", "band", "level"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A least-squares line or polynomial",
+          "properties": {
+            "op": {"const": "regression"},
+            "x": {"$ref": "#/$defs/name"},
+            "y": {"$ref": "#/$defs/name"},
+            "degree": {"type": "integer"},
+            "points": {"type": "integer"},
+            "version": {"const": 1},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each group is estimated for itself"},
+            "output": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"column": {"$ref": "#/$defs/name"}, "as": {"$ref": "#/$defs/name"}},
+                    "required": ["column", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "digits": {"type": "integer", "description": "Significant digits, by default 12"}
+          },
+          "required": ["op", "x", "y"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A least-squares line or polynomial with a band",
+          "properties": {
+            "op": {"const": "regression"},
+            "x": {"$ref": "#/$defs/name"},
+            "y": {"$ref": "#/$defs/name"},
+            "band": {"enum": ["mean", "prediction"]},
+            "level": {"type": "number"},
+            "degree": {"type": "integer"},
+            "at": {"type": "array", "items": {"type": "number"}},
+            "version": {"const": 1},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each group is estimated for itself"},
+            "output": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"column": {"$ref": "#/$defs/name"}, "as": {"$ref": "#/$defs/name"}},
+                    "required": ["column", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "digits": {"type": "integer", "description": "Significant digits, by default 12"}
+          },
+          "required": ["op", "x", "y", "band", "level", "at"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A least-squares line or polynomial",
+          "properties": {
+            "op": {"const": "regression"},
+            "x": {"$ref": "#/$defs/name"},
+            "y": {"$ref": "#/$defs/name"},
+            "degree": {"type": "integer"},
+            "at": {"type": "array", "items": {"type": "number"}},
+            "version": {"const": 1},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each group is estimated for itself"},
+            "output": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"column": {"$ref": "#/$defs/name"}, "as": {"$ref": "#/$defs/name"}},
+                    "required": ["column", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "digits": {"type": "integer", "description": "Significant digits, by default 12"}
+          },
+          "required": ["op", "x", "y", "at"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A smooth curve through a cloud of points",
+          "properties": {
+            "op": {"const": "loess"},
+            "x": {"$ref": "#/$defs/name"},
+            "y": {"$ref": "#/$defs/name"},
+            "span": {"type": "number"},
+            "iterations": {"type": "integer"},
+            "points": {"type": "integer"},
+            "version": {"const": 1},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each group is estimated for itself"},
+            "output": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"column": {"$ref": "#/$defs/name"}, "as": {"$ref": "#/$defs/name"}},
+                    "required": ["column", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "digits": {"type": "integer", "description": "Significant digits, by default 12"}
+          },
+          "required": ["op", "x", "y", "span"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "A smooth curve through a cloud of points",
+          "properties": {
+            "op": {"const": "loess"},
+            "x": {"$ref": "#/$defs/name"},
+            "y": {"$ref": "#/$defs/name"},
+            "span": {"type": "number"},
+            "iterations": {"type": "integer"},
+            "at": {"type": "array", "items": {"type": "number"}},
+            "version": {"const": 1},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each group is estimated for itself"},
+            "output": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"column": {"$ref": "#/$defs/name"}, "as": {"$ref": "#/$defs/name"}},
+                    "required": ["column", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "digits": {"type": "integer", "description": "Significant digits, by default 12"}
+          },
+          "required": ["op", "x", "y", "span", "at"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Equally wide bins whose number follows a rule",
+          "properties": {
+            "op": {"const": "histogram"},
+            "column": {"$ref": "#/$defs/name"},
+            "bins": {"anyOf": [{"type": "integer"}, {"enum": ["sturges", "scott", "freedman-diaconis"]}]},
+            "closure": {"enum": ["left-closed-right-open-last-closed", "left-open-right-closed-first-closed"]},
+            "version": {"const": 1},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each group is estimated for itself"},
+            "output": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"column": {"$ref": "#/$defs/name"}, "as": {"$ref": "#/$defs/name"}},
+                    "required": ["column", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "digits": {"type": "integer", "description": "Significant digits, by default 12"}
+          },
+          "required": ["op", "column", "bins"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "How well a score tells two classes apart",
+          "properties": {
+            "op": {"const": "roc"},
+            "score": {"$ref": "#/$defs/name"},
+            "label": {"$ref": "#/$defs/name"},
+            "positive": {},
+            "version": {"const": 1},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each group is estimated for itself"},
+            "output": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"column": {"$ref": "#/$defs/name"}, "as": {"$ref": "#/$defs/name"}},
+                    "required": ["column", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "digits": {"type": "integer", "description": "Significant digits, by default 12"}
+          },
+          "required": ["op", "score", "label", "positive"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Two distributions at the same probabilities",
+          "properties": {
+            "op": {"const": "quantile"},
+            "column": {"$ref": "#/$defs/name"},
+            "against": {
+              "anyOf": [
+                {"const": "normal"},
+                {
+                  "type": "object",
+                  "properties": {"column": {"$ref": "#/$defs/name"}},
+                  "required": ["column"],
+                  "additionalProperties": false
+                },
+                {"type": "object", "properties": {"group": {}}, "required": ["group"], "additionalProperties": false}
+              ]
+            },
+            "points": {"type": "integer"},
+            "method": {"enum": ["inverse-cdf-r1", "weibull-r6", "linear-r7"]},
+            "version": {"const": 1},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each group is estimated for itself"},
+            "output": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"column": {"$ref": "#/$defs/name"}, "as": {"$ref": "#/$defs/name"}},
+                    "required": ["column", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "digits": {"type": "integer", "description": "Significant digits, by default 12"}
+          },
+          "required": ["op", "column", "against", "points", "method"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Two distributions at the same probabilities",
+          "properties": {
+            "op": {"const": "quantile"},
+            "column": {"$ref": "#/$defs/name"},
+            "against": {
+              "anyOf": [
+                {"const": "normal"},
+                {
+                  "type": "object",
+                  "properties": {"column": {"$ref": "#/$defs/name"}},
+                  "required": ["column"],
+                  "additionalProperties": false
+                },
+                {"type": "object", "properties": {"group": {}}, "required": ["group"], "additionalProperties": false}
+              ]
+            },
+            "probabilities": {"type": "array", "items": {"type": "number"}},
+            "method": {"enum": ["inverse-cdf-r1", "weibull-r6", "linear-r7"]},
+            "version": {"const": 1},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each group is estimated for itself"},
+            "output": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"column": {"$ref": "#/$defs/name"}, "as": {"$ref": "#/$defs/name"}},
+                    "required": ["column", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "digits": {"type": "integer", "description": "Significant digits, by default 12"}
+          },
+          "required": ["op", "column", "against", "probabilities", "method"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Every pair of columns",
+          "properties": {
+            "op": {"const": "correlation"},
+            "columns": {"type": "array", "items": {"type": "string"}},
+            "method": {"enum": ["pearson", "spearman", "kendall"]},
+            "missing": {"enum": ["complete-pairs", "complete-rows", "refuse"]},
+            "version": {"const": 1},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each group is estimated for itself"},
+            "output": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"column": {"$ref": "#/$defs/name"}, "as": {"$ref": "#/$defs/name"}},
+                    "required": ["column", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "digits": {"type": "integer", "description": "Significant digits, by default 12"}
+          },
+          "required": ["op", "columns", "method", "missing"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "Repeated draws",
+          "properties": {
+            "op": {"const": "sampling"},
+            "column": {"$ref": "#/$defs/name"},
+            "method": {"enum": ["bootstrap", "subsample", "normal"]},
+            "frames": {"type": "integer"},
+            "seed": {"type": "integer", "minimum": 0, "maximum": 18446744073709551615},
+            "size": {"type": "integer"},
+            "version": {"const": 1},
+            "within": {"type": "array", "items": {"type": "string"}, "description": "Each group is estimated for itself"},
+            "output": {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {"type": "string"},
+                  {
+                    "type": "object",
+                    "properties": {"column": {"$ref": "#/$defs/name"}, "as": {"$ref": "#/$defs/name"}},
+                    "required": ["column", "as"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "digits": {"type": "integer", "description": "Significant digits, by default 12"}
+          },
+          "required": ["op", "column", "method", "frames", "seed"],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

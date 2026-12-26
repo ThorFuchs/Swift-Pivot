@@ -27,7 +27,9 @@ let package = Package(
             .product(name: "SQLiteSwift", package: "Swift-SQLite", condition: .when(traits: ["SQLite"])),
         ]),
         .testTarget(name: "PivotTests", dependencies: ["Pivot", .product(name: "JSON", package: "Swift-JSON")]),
-        .testTarget(name: "PivotStatisticsTests", dependencies: ["Pivot", "PivotStatistics", .product(name: "JSON", package: "Swift-JSON")]),
+        .testTarget(name: "PivotStatisticsTests", dependencies: [
+            "Pivot", "PivotStatistics", .product(name: "JSON", package: "Swift-JSON"), .product(name: "JSONSchema", package: "Swift-JSON"),
+        ]),
         .testTarget(name: "PivotSQLiteTests", dependencies: [
             "Pivot", "PivotSQLite", .product(name: "JSON", package: "Swift-JSON"),
             .product(name: "SQLiteSwift", package: "Swift-SQLite", condition: .when(traits: ["SQLite"])),
