@@ -101,6 +101,18 @@ struct DifferentialTests {
             d.derive.append(.init("product", from: "x", .arithmetic(.multiply, .column("n"))))
             numbers.append("product")
         }
+        if chance(6) {
+            d.derive.append(.init("text", from: "a", .join(with: ["n"], separator: "-")))
+            dimensions.append("text")
+        }
+        if chance(6) {
+            d.derive.append(.init("size", from: "x", chance(2) ? .absolute : .round(to: JSONNumber(integer: 5))))
+            numbers.append("size")
+        }
+        if chance(6) {
+            d.derive.append(.init("class", from: "n", .recode([.init([0, 1], as: "low"), .init([.null], as: "none")], unlisted: .keep)))
+            dimensions.append("class")
+        }
         if chance(12) {
             d.unpivot = .init([.init("x"), .init("n")], name: "name", value: "value")
             d.derive = []
@@ -117,6 +129,7 @@ struct DifferentialTests {
             .count, .countDistinct, .sum, .sum, .mean, .min, .max, .median, .quantile(probability: quarter, .weibull),
             .quantile(probability: quarter, .inverseCDF), .variance(.sample), .standardDeviation(.population),
             .lowerWhisker(reach: JSONNumber(integer: 1), .linear), .upperWhisker(reach: JSONNumber(integer: 1), .linear),
+            .list, .first(by: [.init("d"), .init("y")]), .last(by: [.init("y"), .init("d", descending: true)]),
         ]
         for index in 0..<Int.random(in: 1...3, using: &random) {
             let operation = operations.randomElement(using: &random)!
@@ -124,6 +137,7 @@ struct DifferentialTests {
             let column = isAny && chance(2) ? dimensions.filter { $0 != "bin" }.randomElement(using: &random)! : numbers.randomElement(using: &random)!
             d.measures.append(.init("m\(index)", operation, of: operation == .count && chance(2) ? nil : column,
                                     weight: operation == .mean && d.unpivot == nil && chance(3) ? "n" : nil,
+                                    filter: try d.unpivot == nil && chance(5) ? [condition(1, &random)] : [],
                                     empty: chance(5) ? JSONNumber(integer: -1) : nil))
         }
         if let column = d.groupBy.first {

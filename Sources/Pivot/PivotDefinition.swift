@@ -135,10 +135,11 @@ public struct PivotDefinition: Hashable, Sendable {
             /// The value without its sign.
             case absolute
             /// The nearest multiple of `to`, or the next one down or up.
-            case round(to: JSONNumber, Rounding)
+            case round(to: JSONNumber, Rounding = .nearest)
             /// The calendar days since another date. The times of day don't count.
             case daysSince(Since)
             /// Other values for the ones listed, such as a region for a country.
+            /// Missing values stay missing, unless `null` is listed.
             case recode([Recoding], unlisted: Unlisted = .reject)
             /// One text from this column and `with`. A list, as the measure
             /// `list` makes one, counts as its items. What is missing is left out.
@@ -426,7 +427,7 @@ public struct PivotDefinition: Hashable, Sendable {
             /// The value without its sign.
             case absolute
             /// The nearest multiple of `to`, or the next one down or up.
-            case round(to: JSONNumber, Rounding)
+            case round(to: JSONNumber, Rounding = .nearest)
             /// A value where there is none.
             case fill(Filling)
             /// Exponential smoothing in `order`: `factor` parts of the value

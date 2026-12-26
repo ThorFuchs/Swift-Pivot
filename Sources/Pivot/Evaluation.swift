@@ -467,6 +467,11 @@ struct Evaluation {
                     values[row] = texts.isEmpty ? .missing : .value(.string(texts.joined(separator: separator)))
                     continue
                 }
+                if case .recode(let recodings, _) = derivation.operation, !input.hasValue,
+                   let recoding = recodings.first(where: { $0.values.contains(.null) }) {
+                    values[row] = .value(recoding.result)
+                    continue
+                }
                 guard let value = input.json, input.hasValue else {
                     if case .bin = input { throw PivotError(.wrongType, at: path, "\(derivation.column) is a bin.") }
                     values[row] = input
@@ -568,7 +573,9 @@ struct Evaluation {
         guard let value = cell.json, cell.hasValue else { return [] }
         return try (value.arrayValue ?? [value]).map { item in
             if let text = item.stringValue { return text }
-            guard item.numberValue != nil || item.booleanValue != nil else {
+            // Equal numbers give equal texts, however they were written.
+            if let number = item.numberValue { return try exact(number, path, origin(row)).json(at: path, row: origin(row)).description }
+            guard item.booleanValue != nil else {
                 throw PivotError(.wrongType, at: path, row: origin(row), "\(item) can't be part of a text.")
             }
             return item.description
