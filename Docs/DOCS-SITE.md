@@ -13,8 +13,9 @@
 ## Turning on GitHub Pages, once
 
 1. *Settings → Pages → Source*: **GitHub Actions**.
-2. *Settings → Environments → `github-pages` → Deployment branches and tags*: keep `main` and add a tag rule `*.*.*`. Without it a release can't be published.
-3. *Actions → Documentation site → Run workflow* on `main` publishes the current stable release.
+2. *Actions → Documentation site → Run workflow* on `main` publishes the current stable release. After that, *Release* does it.
+
+A release published by hand runs from its tag. For that, add a tag rule `*.*.*` under *Settings → Environments → `github-pages`*.
 
 ## When it runs
 
