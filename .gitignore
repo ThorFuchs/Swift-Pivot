@@ -30,6 +30,8 @@ playground.xcworkspace
 # .swiftpm
 
 .build/
+# The scratch path for the tests with SQLite
+.build-pivot-sqlite/
 
 # CocoaPods
 #

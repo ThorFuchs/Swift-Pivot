@@ -13,6 +13,7 @@ You need Swift 6.2 or later. CI runs these on Linux and macOS:
 | Tests | `swift test` |
 | Tests with SQLite | `swift test --traits SQLite` |
 | Recipes against the diagram catalogue | `RECIPE_OUTPUT=/tmp swift test --filter recipesRun`, then `python3 Scripts/check-recipes.py /tmp/results.json path/to/Swift-Diagram-Catalog` |
+| Shared calculations, without Swift | `python3 Scripts/check-calculations.py`, see [Docs/CALCULATIONS.md](Docs/CALCULATIONS.md) |
 | Documentation site | `bash Scripts/Docs/site.sh --out /tmp/site`, see [Docs/DOCS-SITE.md](Docs/DOCS-SITE.md) |
 
 `Scripts/statistics-reference.py` writes the reference numbers for `PivotStatistics` with SciPy, NumPy, statsmodels and scikit-learn. It's only needed to add a case.

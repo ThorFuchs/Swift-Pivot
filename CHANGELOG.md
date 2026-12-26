@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `Examples/calculations.json`: rows, definitions and expected results for checking another client against this package, with the source rows of every result. `Scripts/check-calculations.py` derives them without Swift-Pivot. [Docs/CALCULATIONS.md](Docs/CALCULATIONS.md) says how to compare.
+
 ## 1.0.0
 
 The JSON form and the Swift API are stable from here on: until version 2, every definition that can be read today can be read, and gives the same table for the same rows. Definitions of 0.2.0 give the same results, but some that were accepted by mistake are refused now, see below.

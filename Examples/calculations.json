@@ -1,0 +1,203 @@
+{
+  "version": 1,
+  "inputs": {
+    "sales": {
+      "columns": [{"name": "revenue", "unit": "EUR", "isAdditive": true}, {"name": "quantity", "isAdditive": true}],
+      "rows": [
+        {"region": "Nord", "channel": "A", "revenue": 12.10, "quantity": 2},
+        {"region": "Nord", "channel": "A", "revenue": 7.90, "quantity": 3},
+        {"region": "Nord", "channel": "B", "revenue": 5, "quantity": 1},
+        {"region": "Süd", "channel": "A", "revenue": 8, "quantity": 4},
+        {"region": "Süd", "channel": "B", "revenue": 2, "quantity": null},
+        {"region": "Süd", "channel": "B", "revenue": 4, "quantity": 5}
+      ]
+    },
+    "changes": {
+      "columns": [{"name": "change"}],
+      "rows": [{"change": -10}, {"change": -7.5}, {"change": -5}, {"change": -5}, {"change": 5}, {"change": 10}, {"change": null}]
+    },
+    "invalid": {
+      "columns": [{"name": "revenue", "unit": "EUR", "isAdditive": true}],
+      "rows": [{"region": "Nord", "revenue": 12.10}, {"region": "Süd", "revenue": 8}, {"region": "Süd", "revenue": "n/a"}]
+    }
+  },
+  "examples": [
+    {
+      "name": "sum-by-region-and-channel",
+      "input": "sales",
+      "derivation": "12.10 + 7.90 = 20; 5; 8; 2 + 4 = 6",
+      "pipeline": {"version": 1, "steps": [{"pivot": {"groupBy": ["region", "channel"], "measures": [{"as": "revenue-sum", "op": "sum", "column": "revenue"}]}}]},
+      "expected": {
+        "columns": [{"name": "region"}, {"name": "channel"}, {"name": "revenue-sum", "unit": "EUR", "isAdditive": true, "isRounded": false}],
+        "rows": [
+          {"values": {"region": "Nord", "channel": "A", "revenue-sum": 20}, "sourceRows": [0, 1]},
+          {"values": {"region": "Nord", "channel": "B", "revenue-sum": 5}, "sourceRows": [2]},
+          {"values": {"region": "Süd", "channel": "A", "revenue-sum": 8}, "sourceRows": [3]},
+          {"values": {"region": "Süd", "channel": "B", "revenue-sum": 6}, "sourceRows": [4, 5]}
+        ]
+      }
+    },
+    {
+      "name": "sum-of-everything",
+      "input": "sales",
+      "derivation": "12.10 + 7.90 + 5 + 8 + 2 + 4 = 39",
+      "pipeline": {"version": 1, "steps": [{"pivot": {"measures": [{"as": "revenue-sum", "op": "sum", "column": "revenue"}]}}]},
+      "expected": {
+        "columns": [{"name": "revenue-sum", "unit": "EUR", "isAdditive": true, "isRounded": false}],
+        "rows": [{"values": {"revenue-sum": 39}, "sourceRows": [0, 1, 2, 3, 4, 5]}]
+      }
+    },
+    {
+      "name": "mean-by-region",
+      "input": "sales",
+      "derivation": "25/3 and 14/3, a half to the even digit after 34 significant digits, the default",
+      "pipeline": {"version": 1, "steps": [{"pivot": {"groupBy": ["region"], "measures": [{"as": "revenue-mean", "op": "mean", "column": "revenue"}]}}]},
+      "expected": {
+        "columns": [{"name": "region"}, {"name": "revenue-mean", "unit": "EUR", "isAdditive": false, "isRounded": true}],
+        "rows": [
+          {"values": {"region": "Nord", "revenue-mean": 8.333333333333333333333333333333333}, "sourceRows": [0, 1, 2]},
+          {"values": {"region": "Süd", "revenue-mean": 4.666666666666666666666666666666667}, "sourceRows": [3, 4, 5]}
+        ]
+      }
+    },
+    {
+      "name": "mean-by-region-in-15-digits",
+      "input": "sales",
+      "derivation": "25/3 and 14/3 after 15 significant digits, because the pipeline asks for them",
+      "pipeline": {"version": 1, "digits": 15, "steps": [{"pivot": {"groupBy": ["region"], "measures": [{"as": "revenue-mean", "op": "mean", "column": "revenue"}]}}]},
+      "expected": {
+        "columns": [{"name": "region"}, {"name": "revenue-mean", "unit": "EUR", "isAdditive": false, "isRounded": true}],
+        "rows": [
+          {"values": {"region": "Nord", "revenue-mean": 8.33333333333333}, "sourceRows": [0, 1, 2]},
+          {"values": {"region": "Süd", "revenue-mean": 4.66666666666667}, "sourceRows": [3, 4, 5]}
+        ]
+      }
+    },
+    {
+      "name": "rows-as-written",
+      "input": "sales",
+      "derivation": "select passes values on: 12.10 keeps its last digit, null stays null",
+      "pipeline": {"version": 1, "steps": [{"pivot": {"select": ["revenue", "quantity"]}}]},
+      "expected": {
+        "columns": [{"name": "revenue"}, {"name": "quantity"}],
+        "rows": [
+          {"values": {"revenue": 12.10, "quantity": 2}, "sourceRows": [0]},
+          {"values": {"revenue": 7.90, "quantity": 3}, "sourceRows": [1]},
+          {"values": {"revenue": 5, "quantity": 1}, "sourceRows": [2]},
+          {"values": {"revenue": 8, "quantity": 4}, "sourceRows": [3]},
+          {"values": {"revenue": 2, "quantity": null}, "sourceRows": [4]},
+          {"values": {"revenue": 4, "quantity": 5}, "sourceRows": [5]}
+        ]
+      }
+    },
+    {
+      "name": "missing-quantity",
+      "input": "sales",
+      "derivation": "Süd/B has two rows and one quantity, 5. With a 0 for the missing one, its minimum would be 0 and its mean 2.5",
+      "pipeline": {"version": 1, "steps": [{"pivot": {"groupBy": ["region", "channel"], "measures": [{"as": "rows", "op": "count"}, {"as": "quantities", "op": "count", "column": "quantity"}, {"as": "quantity-min", "op": "min", "column": "quantity"}, {"as": "quantity-mean", "op": "mean", "column": "quantity"}]}}]},
+      "expected": {
+        "columns": [{"name": "region"}, {"name": "channel"}, {"name": "rows", "isAdditive": true}, {"name": "quantities", "isAdditive": true}, {"name": "quantity-min", "isAdditive": false}, {"name": "quantity-mean", "isAdditive": false, "isRounded": false}],
+        "rows": [
+          {"values": {"region": "Nord", "channel": "A", "rows": 2, "quantities": 2, "quantity-min": 2, "quantity-mean": 2.5}, "sourceRows": [0, 1]},
+          {"values": {"region": "Nord", "channel": "B", "rows": 1, "quantities": 1, "quantity-min": 1, "quantity-mean": 1}, "sourceRows": [2]},
+          {"values": {"region": "Süd", "channel": "A", "rows": 1, "quantities": 1, "quantity-min": 4, "quantity-mean": 4}, "sourceRows": [3]},
+          {"values": {"region": "Süd", "channel": "B", "rows": 2, "quantities": 1, "quantity-min": 5, "quantity-mean": 5}, "sourceRows": [4, 5]}
+        ]
+      }
+    },
+    {
+      "name": "only-a-missing-quantity",
+      "input": "sales",
+      "derivation": "Of the row with the revenue 2 there is no quantity, so there is no sum either: no member, not 0",
+      "pipeline": {"version": 1, "steps": [{"pivot": {"filter": [{"column": "revenue", "op": "equals", "value": 2}], "measures": [{"as": "rows", "op": "count"}, {"as": "quantity-sum", "op": "sum", "column": "quantity"}]}}]},
+      "expected": {
+        "columns": [{"name": "rows"}, {"name": "quantity-sum"}],
+        "rows": [{"values": {"rows": 1}, "sourceRows": [4]}],
+        "filteredRows": 5
+      }
+    },
+    {
+      "name": "bins-of-a-width",
+      "input": "changes",
+      "derivation": "[-10, -5), [-5, 0), [0, 5), [5, 10), [10, 15), counted from 0, the default origin: a value on an edge belongs to the bin above it",
+      "pipeline": {"version": 1, "steps": [{"pivot": {"filter": [{"column": "change", "op": "present"}], "derive": [{"as": "bin", "op": "bin", "column": "change", "width": 5, "closure": "left-closed-right-open-last-closed", "lower": "lower", "upper": "upper"}], "groupBy": ["bin"], "measures": [{"as": "count", "op": "count"}], "complete": ["bin"], "sort": ["bin"]}}]},
+      "expected": {
+        "columns": [{"name": "lower"}, {"name": "upper"}, {"name": "count", "isAdditive": true, "isRounded": false}],
+        "rows": [
+          {"values": {"lower": -10, "upper": -5, "count": 2}, "sourceRows": [0, 1]},
+          {"values": {"lower": -5, "upper": 0, "count": 2}, "sourceRows": [2, 3]},
+          {"values": {"lower": 0, "upper": 5, "count": 0}, "sourceRows": []},
+          {"values": {"lower": 5, "upper": 10, "count": 1}, "sourceRows": [4]},
+          {"values": {"lower": 10, "upper": 15, "count": 1}, "sourceRows": [5]}
+        ],
+        "filteredRows": 1
+      }
+    },
+    {
+      "name": "bins-between-edges-closed-below",
+      "input": "changes",
+      "derivation": "[-10, -5), [-5, 0), [0, 5), [5, 10]: the last bin includes its upper edge",
+      "pipeline": {"version": 1, "steps": [{"pivot": {"filter": [{"column": "change", "op": "present"}], "derive": [{"as": "bin", "op": "bin", "column": "change", "edges": [-10, -5, 0, 5, 10], "closure": "left-closed-right-open-last-closed", "lower": "lower", "upper": "upper"}], "groupBy": ["bin"], "measures": [{"as": "count", "op": "count"}], "complete": ["bin"], "sort": ["bin"]}}]},
+      "expected": {
+        "columns": [{"name": "lower"}, {"name": "upper"}, {"name": "count", "isAdditive": true, "isRounded": false}],
+        "rows": [
+          {"values": {"lower": -10, "upper": -5, "count": 2}, "sourceRows": [0, 1]},
+          {"values": {"lower": -5, "upper": 0, "count": 2}, "sourceRows": [2, 3]},
+          {"values": {"lower": 0, "upper": 5, "count": 0}, "sourceRows": []},
+          {"values": {"lower": 5, "upper": 10, "count": 2}, "sourceRows": [4, 5]}
+        ],
+        "filteredRows": 1
+      }
+    },
+    {
+      "name": "bins-between-edges-closed-above",
+      "input": "changes",
+      "derivation": "[-10, -5], (-5, 0], (0, 5], (5, 10]: the first bin includes its lower edge",
+      "pipeline": {"version": 1, "steps": [{"pivot": {"filter": [{"column": "change", "op": "present"}], "derive": [{"as": "bin", "op": "bin", "column": "change", "edges": [-10, -5, 0, 5, 10], "closure": "left-open-right-closed-first-closed", "lower": "lower", "upper": "upper"}], "groupBy": ["bin"], "measures": [{"as": "count", "op": "count"}], "complete": ["bin"], "sort": ["bin"]}}]},
+      "expected": {
+        "columns": [{"name": "lower"}, {"name": "upper"}, {"name": "count", "isAdditive": true, "isRounded": false}],
+        "rows": [
+          {"values": {"lower": -10, "upper": -5, "count": 4}, "sourceRows": [0, 1, 2, 3]},
+          {"values": {"lower": -5, "upper": 0, "count": 0}, "sourceRows": []},
+          {"values": {"lower": 0, "upper": 5, "count": 1}, "sourceRows": [4]},
+          {"values": {"lower": 5, "upper": 10, "count": 1}, "sourceRows": [5]}
+        ],
+        "filteredRows": 1
+      }
+    },
+    {
+      "name": "density-of-quantities",
+      "input": "sales",
+      "derivation": "f(x) = (φ(x-2) + φ(x-3) + φ(x-1) + φ(x-4) + φ(x-5)) / 5 with φ(z) = exp(-z²/2) / √(2π). Symmetric about 3; a 0 for the missing quantity would break that",
+      "pipeline": {"version": 1, "steps": [{"statistics": {"op": "density", "column": "quantity", "bandwidth": 1, "points": 7, "from": 0, "to": 6}}]},
+      "tolerance": {"density": 1e-11},
+      "expected": {
+        "columns": [{"name": "x"}, {"name": "density", "isAdditive": false, "isRounded": true}],
+        "rows": [
+          {"values": {"x": 0, "density": 0.0601057712779098}, "sourceRows": [0, 1, 2, 3, 5]},
+          {"values": {"x": 1, "density": 0.139893930014293}, "sourceRows": [0, 1, 2, 3, 5]},
+          {"values": {"x": 2, "density": 0.188261308872969}, "sourceRows": [0, 1, 2, 3, 5]},
+          {"values": {"x": 3, "density": 0.198173132493219}, "sourceRows": [0, 1, 2, 3, 5]},
+          {"values": {"x": 4, "density": 0.188261308872969}, "sourceRows": [0, 1, 2, 3, 5]},
+          {"values": {"x": 5, "density": 0.139893930014293}, "sourceRows": [0, 1, 2, 3, 5]},
+          {"values": {"x": 6, "density": 0.0601057712779098}, "sourceRows": [0, 1, 2, 3, 5]}
+        ],
+        "rowsWithoutValue": 1
+      }
+    },
+    {
+      "name": "sum-of-an-invalid-number",
+      "input": "invalid",
+      "derivation": "\"n/a\" in the last row is a text. No table, not even for Nord",
+      "pipeline": {"version": 1, "steps": [{"pivot": {"groupBy": ["region"], "measures": [{"as": "revenue-sum", "op": "sum", "column": "revenue"}]}}]},
+      "expectedError": {"code": "wrongType", "path": "steps[0].pivot.measures[0]", "row": 2}
+    },
+    {
+      "name": "density-of-an-invalid-number",
+      "input": "invalid",
+      "derivation": "The same text, which an estimate doesn't skip either",
+      "pipeline": {"version": 1, "steps": [{"statistics": {"op": "density", "column": "revenue", "bandwidth": 1, "points": 7, "from": 0, "to": 12}}]},
+      "expectedError": {"code": "wrongType", "path": "steps[0].statistics.column", "row": 2}
+    }
+  ]
+}
