@@ -9,14 +9,17 @@ import Pivot
 public struct StatisticsDefinition: Hashable, Sendable {
     /// The columns that split the rows. Each group is estimated for itself.
     public var within: [String]
+    /// What to estimate, and by which method.
     public var operation: Operation
     /// The columns to return, in this order. Empty: all of them.
     public var output: [PivotDefinition.Output]
     /// Significant digits of computed numbers. Beyond about 13, platforms can differ.
     public var digits: Int
 
+    /// 12 significant digits, on which all platforms agree.
     public static let defaultDigits = 12
 
+    /// Creates a definition of one estimate.
     public init(_ operation: Operation, within: [String] = [], output: [PivotDefinition.Output] = [],
                 digits: Int = StatisticsDefinition.defaultDigits) {
         self.operation = operation
@@ -52,6 +55,7 @@ public struct StatisticsDefinition: Hashable, Sendable {
 
     /// A Gaussian kernel density estimate. The area under each group's curve is 1.
     public struct Density: Hashable, Sendable {
+        /// How wide the kernel is: wider is smoother.
         public enum Bandwidth: Hashable, Sendable {
             /// The standard deviation of the kernel, in units of the column.
             case fixed(JSONNumber)
@@ -61,18 +65,22 @@ public struct StatisticsDefinition: Hashable, Sendable {
             case scott
         }
 
+        /// The column with the values.
         public var column: String
         /// How much each row counts. Needs a fixed bandwidth.
         public var weight: String?
+        /// How wide the kernel is.
         public var bandwidth: Bandwidth
         /// How many equally spaced places to evaluate. All groups share them.
         public var points: Int
         /// The first and last place. By default three bandwidths beyond the values of all groups.
         public var from: JSONNumber?
+        /// The last place. By default three bandwidths beyond the largest value.
         public var to: JSONNumber?
         /// Adds the column `reference`: the normal density with each group's mean and sample standard deviation.
         public var comparesWithNormal: Bool
 
+        /// Estimates the density of `column`.
         public init(of column: String, weight: String? = nil, bandwidth: Bandwidth, points: Int = 128,
                     from: JSONNumber? = nil, to: JSONNumber? = nil, comparesWithNormal: Bool = false) {
             self.column = column
@@ -85,20 +93,28 @@ public struct StatisticsDefinition: Hashable, Sendable {
         }
     }
 
+    /// A Gaussian kernel density estimate over two columns, on a square grid.
     public struct JointDensity: Hashable, Sendable {
+        /// How wide the kernel is in either direction.
         public enum Bandwidth: Hashable, Sendable {
+            /// The standard deviations of the kernel, in units of the columns.
             case fixed(x: JSONNumber, y: JSONNumber)
             /// s · n^(−1/6) for each column.
             case scott
         }
 
+        /// The column on the horizontal axis.
         public var x: String
+        /// The column on the vertical axis.
         public var y: String
+        /// How much each row counts. Needs a fixed bandwidth.
         public var weight: String?
+        /// How wide the kernel is in either direction.
         public var bandwidth: Bandwidth
         /// Places along each side of the square grid.
         public var points: Int
 
+        /// Estimates the density of `x` and `y` together.
         public init(x: String, y: String, weight: String? = nil, bandwidth: Bandwidth, points: Int = 64) {
             self.x = x
             self.y = y
@@ -108,7 +124,9 @@ public struct StatisticsDefinition: Hashable, Sendable {
         }
     }
 
+    /// An estimate for each group with the interval around it.
     public struct Interval: Hashable, Sendable {
+        /// What is estimated, and how its interval is found.
         public enum Method: Hashable, Sendable {
             /// The mean and its confidence interval by Student's t distribution.
             case meanT
@@ -122,11 +140,14 @@ public struct StatisticsDefinition: Hashable, Sendable {
             case proportionWilson
         }
 
+        /// The column with the values.
         public var column: String
+        /// What is estimated, and how its interval is found.
         public var method: Method
         /// The confidence, such as 0.95.
         public var level: JSONNumber
 
+        /// Estimates from the values of `column`.
         public init(of column: String, _ method: Method, level: JSONNumber) {
             self.column = column
             self.method = method
@@ -134,7 +155,9 @@ public struct StatisticsDefinition: Hashable, Sendable {
         }
     }
 
+    /// A line or polynomial by least squares, with an optional band.
     public struct Regression: Hashable, Sendable {
+        /// What the band around the line covers.
         public enum Band: String, Hashable, Sendable, CaseIterable {
             /// Where the line itself lies.
             case mean
@@ -142,6 +165,7 @@ public struct StatisticsDefinition: Hashable, Sendable {
             case prediction
         }
 
+        /// Where to evaluate the curve.
         public enum Places: Hashable, Sendable {
             /// Equally spaced over the x values of each group.
             case points(Int)
@@ -149,15 +173,20 @@ public struct StatisticsDefinition: Hashable, Sendable {
             case at([JSONNumber])
         }
 
+        /// The column that explains.
         public var x: String
+        /// The column to explain.
         public var y: String
         /// 1 is a line, 2 a parabola, at most 5.
         public var degree: Int
+        /// Where to evaluate the line.
         public var places: Places
+        /// What the band around the line covers. `nil`: no band.
         public var band: Band?
         /// The confidence of the band.
         public var level: JSONNumber?
 
+        /// Fits `y` to `x`, without a band.
         public init(x: String, y: String, degree: Int = 1, places: Places = .points(50)) {
             self.x = x
             self.y = y
@@ -165,6 +194,7 @@ public struct StatisticsDefinition: Hashable, Sendable {
             self.places = places
         }
 
+        /// Fits `y` to `x`, with a band of the confidence `level`.
         public init(x: String, y: String, degree: Int = 1, places: Places = .points(50), band: Band, level: JSONNumber) {
             self.init(x: x, y: y, degree: degree, places: places)
             self.band = band
@@ -174,7 +204,9 @@ public struct StatisticsDefinition: Hashable, Sendable {
 
     /// Cleveland's locally weighted lines with tricube weights, as `lowess` in R and statsmodels.
     public struct Loess: Hashable, Sendable {
+        /// The column that explains.
         public var x: String
+        /// The column to explain.
         public var y: String
         /// The share of a group's rows that each line is fitted to, above 0 and at most 1.
         public var span: JSONNumber
@@ -183,6 +215,7 @@ public struct StatisticsDefinition: Hashable, Sendable {
         /// Within the x values of the group: the curve says nothing beyond them.
         public var places: Regression.Places
 
+        /// Smooths `y` over `x`.
         public init(x: String, y: String, span: JSONNumber, iterations: Int = 3, places: Regression.Places = .points(50)) {
             self.x = x
             self.y = y
@@ -194,7 +227,9 @@ public struct StatisticsDefinition: Hashable, Sendable {
 
     /// All groups share the bins, which reach from the smallest to the largest value.
     public struct Histogram: Hashable, Sendable {
+        /// How many bins there are, as a number or by a rule.
         public enum Bins: Hashable, Sendable {
+            /// This many.
             case count(Int)
             /// log₂ n + 1 bins, for roughly normal values.
             case sturges
@@ -204,11 +239,14 @@ public struct StatisticsDefinition: Hashable, Sendable {
             case freedmanDiaconis
         }
 
+        /// The column with the values.
         public var column: String
         /// The rules round the number of bins up, as NumPy does.
         public var bins: Bins
+        /// Which bin a value on an edge belongs to.
         public var closure: PivotDefinition.Bins.Closure
 
+        /// Counts the values of `column` in bins.
         public init(of column: String, bins: Bins, closure: PivotDefinition.Bins.Closure = .leftClosed) {
             self.column = column
             self.bins = bins
@@ -220,10 +258,12 @@ public struct StatisticsDefinition: Hashable, Sendable {
     public struct ReceiverOperatingCharacteristic: Hashable, Sendable {
         /// Higher means more likely positive.
         public var score: String
+        /// The column with the class of each row.
         public var label: String
         /// The label of the positive class. Every other label is negative.
         public var positive: JSON
 
+        /// Compares the `score` of the rows labelled `positive` with that of all others.
         public init(score: String, label: String, positive: JSON) {
             self.score = score
             self.label = label
@@ -231,7 +271,9 @@ public struct StatisticsDefinition: Hashable, Sendable {
         }
     }
 
+    /// The quantiles of two distributions at the same probabilities, for a Q-Q plot.
     public struct QuantilePairs: Hashable, Sendable {
+        /// What the values are compared with.
         public enum Reference: Hashable, Sendable {
             /// The normal distribution with the group's mean and sample standard deviation.
             case normal
@@ -241,17 +283,24 @@ public struct StatisticsDefinition: Hashable, Sendable {
             case group(JSON)
         }
 
+        /// The probabilities to compare at.
         public enum Probabilities: Hashable, Sendable {
             /// (i − 0.5) / n for i from 1 to n.
             case points(Int)
+            /// These, each between 0 and 1.
             case values([JSONNumber])
         }
 
+        /// The column with the values.
         public var column: String
+        /// What the values are compared with.
         public var reference: Reference
+        /// The probabilities to compare at.
         public var probabilities: Probabilities
+        /// How a quantile between two values is found.
         public var method: PivotDefinition.QuantileMethod
 
+        /// Compares the quantiles of `column` with those of `reference`.
         public init(of column: String, against reference: Reference, probabilities: Probabilities,
                     method: PivotDefinition.QuantileMethod) {
             self.column = column
@@ -261,8 +310,11 @@ public struct StatisticsDefinition: Hashable, Sendable {
         }
     }
 
+    /// The correlation of every pair of columns.
     public struct Correlation: Hashable, Sendable {
+        /// The coefficient.
         public enum Method: String, Hashable, Sendable, CaseIterable {
+            /// Pearson's coefficient, for a linear relation.
             case pearson
             /// Pearson's coefficient of the ranks. Equal values share their mean rank.
             case spearman
@@ -270,6 +322,7 @@ public struct StatisticsDefinition: Hashable, Sendable {
             case kendall
         }
 
+        /// What to do with rows that lack a value.
         public enum Missing: String, Hashable, Sendable, CaseIterable {
             /// Each pair of columns uses the rows with both values.
             case completePairs = "complete-pairs"
@@ -279,10 +332,14 @@ public struct StatisticsDefinition: Hashable, Sendable {
             case refuse
         }
 
+        /// The columns to compare, at least two.
         public var columns: [String]
+        /// The coefficient.
         public var method: Method
+        /// What to do with rows that lack a value.
         public var missing: Missing
 
+        /// Correlates every pair of `columns`.
         public init(of columns: [String], method: Method, missing: Missing) {
             self.columns = columns
             self.method = method
@@ -290,7 +347,9 @@ public struct StatisticsDefinition: Hashable, Sendable {
         }
     }
 
+    /// Repeated random draws, the same for the same seed on every platform.
     public struct Sampling: Hashable, Sendable {
+        /// Where the drawn values come from.
         public enum Method: String, Hashable, Sendable, CaseIterable {
             /// Rows drawn with replacement.
             case bootstrap
@@ -300,13 +359,18 @@ public struct StatisticsDefinition: Hashable, Sendable {
             case normal
         }
 
+        /// The column with the values.
         public var column: String
+        /// Where the drawn values come from.
         public var method: Method
+        /// How many times to draw.
         public var frames: Int
         /// Values per frame. By default as many as the group has.
         public var size: Int?
+        /// The start of the random numbers. The same seed gives the same draws.
         public var seed: UInt64
 
+        /// Draws `frames` times from the values of `column`.
         public init(of column: String, _ method: Method, frames: Int, size: Int? = nil, seed: UInt64) {
             self.column = column
             self.method = method
@@ -317,6 +381,7 @@ public struct StatisticsDefinition: Hashable, Sendable {
     }
 }
 
+/// An estimate, with what was fitted and the method in words.
 public struct StatisticsResult: Hashable, Sendable {
     /// What was estimated, one row per place, group or draw. Rows name the source rows of their group.
     public var table: PivotResult

@@ -7,7 +7,9 @@ import Pivot
 public struct PivotPipeline: Hashable, Sendable {
     /// One definition of the chain. A later version can add kinds, so a `switch` needs a `default`.
     public enum Step: Hashable, Sendable {
+        /// Exact steps.
         case pivot(PivotDefinition)
+        /// An estimate.
         case statistics(StatisticsDefinition)
     }
 
@@ -17,19 +19,23 @@ public struct PivotPipeline: Hashable, Sendable {
     /// `Double` and are what most drawings can take. `nil` leaves it to the steps.
     public var digits: Int?
 
+    /// Creates a pipeline. An evaluation needs at least one step.
     public init(_ steps: [Step], digits: Int? = nil) {
         self.steps = steps
         self.digits = digits
     }
 }
 
+/// What a pipeline found, with the way back to its source.
 public struct PipelineResult: Hashable, Sendable {
     /// What a step found, before its rows are led back to the source.
     public enum Step: Hashable, Sendable {
+        /// The table of exact steps.
         case pivot(PivotResult)
         /// Says with `method` and `groups` what was fitted, such as the bandwidth.
         case statistics(StatisticsResult)
 
+        /// The step's table, of either kind.
         public var table: PivotResult {
             switch self {
             case .pivot(let table): table
@@ -47,7 +53,7 @@ public struct PipelineResult: Hashable, Sendable {
 extension PivotPipeline {
     /// Evaluates in memory. Checks for task cancellation.
     ///
-    /// - Throws: ``Pivot/PivotError``. Its path starts with the step, such as
+    /// - Throws: `PivotError`. Its path starts with the step, such as
     ///   `steps[1].pivot.measures[0]`. Its row is one of the source, or `nil`
     ///   if several rows went into the one with the mistake.
     public func evaluate(_ source: PivotSource, limits: PivotLimits = PivotLimits()) throws -> PipelineResult {

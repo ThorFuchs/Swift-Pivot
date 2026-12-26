@@ -1,6 +1,24 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
+
+The JSON form and the Swift API are stable from here on: until version 2, every definition that can be read today can be read, and gives the same table for the same rows. Definitions of 0.2.0 give the same results, but some that were accepted by mistake are refused now, see below.
+
+**New steps**
+
+- `derive`: `absolute`, `round`, `days-since`, `recode`, `join`, `number`, and the date parts `day-of-month`, `day-of-year` and `week-of-year`.
+- Measures: `first`, `last`, `list`, and a `filter` of their own.
+- `calculate`: `add`, `subtract`, `multiply`, `divide`, `absolute`, `round`, `fill` and `smooth`. `cumulative` also gives the smallest, the largest, the product or the share so far. `rank` can start from the smallest value and has four ways to treat ties.
+
+**Large numbers**
+
+Numbers are computed as `Int128` where that is enough, and beyond it without a limit up to 4,096 digits. `Int128` values go in and out through Swift-JSON.
+
+**`PivotStatistics`**
+
+- Polynomials in `regression`, and `loess`, `histogram`, `roc` and Kendall's tau.
+- `PivotPipeline` chains exact steps and estimates as one value with one JSON form, and leads the last table back to the original rows.
+- A JSON Schema of the pipeline and the definitions, in `Schema/pipeline.schema.json`.
 
 **New module `PivotSQLite`**, behind the trait `SQLite`
 
@@ -8,6 +26,18 @@
 - `SQLitePivotResult.keys(ofRow:in:)` finds the database rows behind a row of the result.
 
 Without the trait nothing changes, and Swift-JSON stays the only dependency.
+
+**Also**
+
+- Recipes for 40 diagram types, checked against Swift-Diagram-Catalog.
+- A [documentation website](https://thorfuchs.github.io/Swift-Pivot/), and a comment for every public declaration.
+
+**What to change**
+
+- `PivotError.Code` is a struct with static members, no longer an enum. A `switch` over it needs a `default`.
+- `.rank` and `.cumulative` are now `.rank()` and `.cumulative()`.
+- `Derivation.Operation`, `Measure.Operation`, `Calculation.Operation` and `StatisticsDefinition.Operation` have new cases, and later versions can add more.
+- The parser refuses what it used to overlook, such as `edges` that aren't an array or a measure without its `column`.
 
 ## 0.2.0
 

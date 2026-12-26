@@ -1,0 +1,15 @@
+name: Missing step or method
+description: A table you need and can't describe yet.
+body:
+  - type: textarea
+    id: table
+    attributes:
+      label: The table you need
+      description: A few rows and the table that should come out of them.
+    validations:
+      required: true
+  - type: textarea
+    id: method
+    attributes:
+      label: The computation
+      description: The formula or the named method, and how other software calls it.

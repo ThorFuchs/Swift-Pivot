@@ -5,8 +5,11 @@
 public struct PivotError: Error, Hashable, Sendable, CustomStringConvertible {
     /// The kind of mistake. A later version can add kinds, so a `switch` needs a `default`.
     public struct Code: RawRepresentable, Hashable, Sendable, CustomStringConvertible {
+        /// The code in lower camel case, stable across versions.
         public var rawValue: String
+        /// A code by its name.
         public init(rawValue: String) { self.rawValue = rawValue }
+        /// The code's name.
         public var description: String { rawValue }
 
         /// The definition's JSON has the wrong shape.
@@ -31,13 +34,16 @@ public struct PivotError: Error, Hashable, Sendable, CustomStringConvertible {
         public static let limitExceeded = Code(rawValue: "limitExceeded")
     }
 
+    /// The kind of mistake, to act on in code.
     public var code: Code
     /// Where in the definition, such as `measures[0].column`.
     public var path: String
     /// The source row the value came from, counted from 0.
     public var row: Int?
+    /// What is wrong, in English, for whoever wrote the definition.
     public var message: String
 
+    /// Creates an error at a place in the definition.
     public init(_ code: Code, at path: String, row: Int? = nil, _ message: String) {
         self.code = code
         self.path = path
@@ -45,6 +51,7 @@ public struct PivotError: Error, Hashable, Sendable, CustomStringConvertible {
         self.message = message
     }
 
+    /// The place, the row and the message in one line.
     public var description: String {
         "\(path)\(row.map { " (row \($0))" } ?? ""): \(message)"
     }

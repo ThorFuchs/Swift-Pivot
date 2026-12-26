@@ -1,0 +1,25 @@
+name: Wrong result or error
+description: A definition gives another table than it should, or can't be evaluated.
+body:
+  - type: textarea
+    id: definition
+    attributes:
+      label: Definition and rows
+      description: The definition as JSON and the smallest rows that show the problem. Leave out confidential data.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual result
+      description: The table you expected and the one you got, or the error with its path.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version and platform
+      placeholder: Swift-Pivot 1.0.0, Swift 6.4, macOS 27
+    validations:
+      required: true

@@ -23,8 +23,18 @@ jobs:
         with:
           persist-credentials: false
       - run: swift --version
-      - run: swift test
+      - run: RECIPE_OUTPUT="$RUNNER_TEMP" swift test
       - run: swift test --traits SQLite --filter PivotSQLiteTests
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ThorFuchs/Swift-Diagram-Catalog
+          ref: 1.3.0
+          path: catalog
+          persist-credentials: false
+      - name: The recipes fit the diagram catalogue
+        run: |
+          apt-get update -qq && apt-get install -qq -y python3-jsonschema > /dev/null
+          python3 Scripts/check-recipes.py "$RUNNER_TEMP/results.json" catalog
 
   apple:
     name: Apple platforms / Xcode 27.2
