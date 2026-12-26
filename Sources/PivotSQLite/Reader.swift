@@ -156,8 +156,7 @@ struct Reader {
             if case .datePart(let part) = derivation.operation {
                 periods[derivation.column] = periods[derivation.column] == true || part == .hour
             } else {
-                byValue.insert(derivation.column)
-                if case .arithmetic(_, .column(let other)) = derivation.operation { byValue.insert(other) }
+                byValue.formUnion(derivation.inputs)
             }
         }
         byValue.formUnion(d.groupBy)
@@ -166,8 +165,10 @@ struct Reader {
         let isGrouped = d.select.isEmpty && d.unpivot == nil
         var summarized: [Int] = [], distinct: [Int] = []
         for (index, measure) in d.measures.enumerated() {
+            for condition in measure.filter { condition.collectColumns(into: &byValue) }
+            byValue.formUnion(measure.operation.order.map(\.column))
             guard let column = measure.column else { continue }
-            if isGrouped, table.columnNames.contains(column), !refused.contains(index), measure.weight == nil {
+            if isGrouped, table.columnNames.contains(column), !refused.contains(index), measure.weight == nil, measure.filter.isEmpty {
                 if [.count, .sum, .mean, .min, .max].contains(measure.operation) { summarized.append(index); continue }
                 if measure.operation == .countDistinct { distinct.append(index); continue }
             }

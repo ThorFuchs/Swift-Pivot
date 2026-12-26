@@ -162,11 +162,10 @@ extension Evaluation {
         let calculation = definition.calculate[index]
         let path = "calculate[\(index)]"
         try claim(calculation.name, in: table, at: "\(path).as")
-        let column = try position(calculation.column, in: table, at: "\(path).column")
+        let (values, base) = try input(calculation.column, in: table, at: path, member: "column")
         let within = try calculation.within.map { try position($0, in: table, at: "\(path).within") }
-        let base = table.columns[column]
         let addsUp = switch calculation.operation {
-        case .share, .cumulative, .allocate(.units): true
+        case .share, .cumulative(.sum), .cumulative(.share), .allocate(.units): true
         case .window(let window): window.function == .sum
         default: false
         }
@@ -174,7 +173,6 @@ extension Evaluation {
             throw PivotError(.notAdditive, at: path,
                              "\(calculation.column) doesn't add up, so \(calculation.operation.name) of it means nothing.")
         }
-        let values = try numbers(column, in: table, at: path)
         var partitions: [[Cell]: Int] = [:]
         var members: [[Int]] = []
         for (row, group) in table.groups.enumerated() {
@@ -188,21 +186,29 @@ extension Evaluation {
         }
 
         var output = [Cell](repeating: .missing, count: table.groups.count)
-        var isRounded = base.isRounded && calculation.operation != .rank
-        func divide(_ value: ExactDecimal, by divisor: ExactDecimal) -> Cell {
+        var isRounded = base.isRounded
+        func divide(_ value: ExactDecimal, by divisor: ExactDecimal) throws -> Cell {
             let quotient = value.divided(by: divisor, digits: definition.digits)
             isRounded = isRounded || quotient.isRounded
-            return .value(quotient.value.json)
+            return try .value(quotient.value.json(at: path))
         }
         var other: [ExactDecimal?] = []
+        // Unit and additivity, where they follow from two columns.
+        var combined: (unit: String?, isAdditive: Bool?)?
+        func combine(_ arithmetic: Definition.Arithmetic, _ name: String, _ member: String) throws {
+            let (numbers, column) = try input(name, in: table, at: path, member: member)
+            other = numbers
+            isRounded = isRounded || column.isRounded
+            combined = try Self.fact(arithmetic, (calculation.column, base.unit, base.isAdditive), (name, column.unit, column.isAdditive), at: path)
+        }
         switch calculation.operation {
-        case .difference(.column(let name)), .ratio(.column(let name)):
-            let position = try position(name, in: table, at: "\(path).to")
-            other = try numbers(position, in: table, at: path)
-            isRounded = isRounded || table.columns[position].isRounded
-            if case .difference = calculation.operation, let unit = base.unit, let otherUnit = table.columns[position].unit, unit != otherUnit {
-                throw PivotError(.contradiction, at: path, "\(calculation.column) is in \(unit) and \(name) in \(otherUnit).")
-            }
+        case .rank: isRounded = false
+        case .difference(.column(let name)): try combine(.subtract, name, "to")
+        case .ratio(.column(let name)): try combine(.divide, name, "to")
+        case .arithmetic(let arithmetic, .column(let name)): try combine(arithmetic, name, "with")
+        case .arithmetic(let arithmetic, .constant(let constant)):
+            other = try Array(repeating: exact(constant, "\(path).with", nil), count: values.count)
+            combined = Self.fact(arithmetic, base.unit, base.isAdditive)
         default: break
         }
         for partition in members {
@@ -213,49 +219,128 @@ extension Evaluation {
             case .share:
                 let total = partition.compactMap { values[$0] }.total
                 guard !total.isZero else { continue }
-                for row in partition { if let value = values[row] { output[row] = divide(value, by: total) } }
-            case .cumulative:
-                var total = ExactDecimal.zero
+                for row in partition { if let value = values[row] { output[row] = try divide(value, by: total) } }
+            case .cumulative(let function):
+                let rows = try sequence()
+                let total = function == .share ? partition.compactMap { values[$0] }.total : .one
+                guard !total.isZero else { continue }
+                var last: ExactDecimal?
+                for row in rows {
+                    guard let value = values[row] else { continue }
+                    let result = switch (function, last) {
+                    case (_, nil): value
+                    case (.sum, let last?), (.share, let last?): last + value
+                    case (.min, let last?): value < last ? value : last
+                    case (.max, let last?): last < value ? value : last
+                    case (.product, let last?): last * value
+                    }
+                    let kept = function == .product ? result.reportingRounded(digits: definition.digits) : (value: result, isRounded: false)
+                    isRounded = isRounded || kept.isRounded
+                    last = kept.value
+                    output[row] = try function == .share ? divide(result, by: total) : .value(kept.value.json(at: path))
+                }
+            case .arithmetic(let arithmetic, _):
+                for row in partition {
+                    guard let value = values[row], let operand = other[row], let result = apply(arithmetic, value, operand) else { continue }
+                    output[row] = try .value(result.value.json(at: path))
+                    isRounded = isRounded || result.isRounded
+                }
+            case .absolute:
+                for row in partition { output[row] = try values[row].map { try .value(($0.isNegative ? -$0 : $0).json(at: path)) } ?? .missing }
+            case .round(let step, let rounding):
+                for row in partition {
+                    guard let value = values[row] else { continue }
+                    let result = try round(value, to: step, rounding, at: path, row: table.groups[row].rows.first.map(origin))
+                    output[row] = try .value(result.value.json(at: path))
+                    isRounded = isRounded || result.isRounded
+                }
+            case .fill(let filling):
+                for row in partition { output[row] = try values[row].map { try .value($0.json(at: path)) } ?? .missing }
+                if case .value(let value) = filling {
+                    for row in partition where values[row] == nil { output[row] = .value(.number(value)) }
+                    continue
+                }
+                let rows = try sequence()
+                let present = rows.indices.filter { values[rows[$0]] != nil }
+                func place(_ place: Int) -> ExactDecimal { values[rows[place]]! }
+                if filling == .previous || filling == .next {
+                    for (position, start) in present.enumerated() {
+                        let gap = filling == .previous
+                            ? (start + 1)..<(position + 1 < present.count ? present[position + 1] : rows.count)
+                            : (position > 0 ? present[position - 1] + 1 : 0)..<start
+                        for empty in gap { output[rows[empty]] = output[rows[start]] }
+                    }
+                } else {
+                    for (from, to) in zip(present, present.dropFirst()) {
+                        // The weighted mean of both ends, divided once.
+                        let length = to - from
+                        for empty in (from + 1)..<to {
+                            let sum = place(from) * ExactDecimal(to - empty) + place(to) * ExactDecimal(empty - from)
+                            output[rows[empty]] = try divide(sum, by: ExactDecimal(length))
+                        }
+                    }
+                }
+            case .smooth(let factor):
+                let factor = try exact(factor, "\(path).factor", nil), rest = ExactDecimal.one - factor
+                var last: ExactDecimal?
                 for row in try sequence() {
                     guard let value = values[row] else { continue }
-                    total = total + value
-                    output[row] = .value(total.json)
+                    let result = (last.map { factor * value + rest * $0 } ?? value).reportingRounded(digits: definition.digits)
+                    isRounded = isRounded || result.isRounded
+                    last = result.value
+                    output[row] = try .value(result.value.json(at: path))
                 }
             case .difference(let reference), .ratio(let reference):
                 let isRatio = if case .ratio = calculation.operation { true } else { false }
-                func compare(_ row: Int, _ base: ExactDecimal?) {
+                func compare(_ row: Int, _ base: ExactDecimal?) throws {
                     guard let value = values[row], let base, !(isRatio && base.isZero) else { return }
-                    output[row] = isRatio ? divide(value, by: base) : .value((value - base).json)
+                    output[row] = try isRatio ? divide(value, by: base) : .value((value - base).json(at: path))
                 }
                 switch reference {
-                case .column: for row in partition { compare(row, other[row]) }
+                case .column: for row in partition { try compare(row, other[row]) }
                 case .previous(let count):
                     let rows = try sequence()
-                    for (place, row) in rows.enumerated() where place >= count { compare(row, values[rows[place - count]]) }
+                    for (place, row) in rows.enumerated() where place >= count { try compare(row, values[rows[place - count]]) }
                 case .first:
                     let rows = try sequence()
-                    for row in rows { compare(row, values[rows[0]]) }
+                    for row in rows { try compare(row, values[rows[0]]) }
                 case .row(let condition):
                     let matches = try partition.filter { try meets(condition, table, $0, at: "\(path).to.row") }
                     guard matches.count < 2 else {
                         throw PivotError(.contradiction, at: "\(path).to.row", row: table.groups[matches[1]].rows.first.map(origin),
                                          "Several rows of a partition meet the condition.")
                     }
-                    if let match = matches.first { for row in partition { compare(row, values[match]) } }
+                    if let match = matches.first { for row in partition { try compare(row, values[match]) } }
                 }
-            case .rank:
-                let present = partition.compactMap { row in values[row].map { (row, $0) } }.sorted { $1.1 < $0.1 }
-                var rank = 1
-                for (position, (row, value)) in present.enumerated() {
-                    if position > 0, value < present[position - 1].1 { rank = position + 1 }
-                    output[row] = .value(.number(JSONNumber(integer: rank)))
+            case .rank(let end, let ties):
+                // Only ties that get ranks of their own look at the order. The sort below is stable.
+                let rows = try ties == .distinct && !calculation.order.isEmpty ? sequence() : partition
+                let present = rows.compactMap { row in values[row].map { (row, $0) } }.enumerated().sorted { a, b in
+                    let (x, y) = end == .largest ? (b.element.1, a.element.1) : (a.element.1, b.element.1)
+                    return x < y || (!(y < x) && a.offset < b.offset)
+                }.map(\.element)
+                var start = 0, dense = 0
+                while start < present.count {
+                    var next = start + 1
+                    while next < present.count, !(present[start].1 < present[next].1), !(present[next].1 < present[start].1) { next += 1 }
+                    dense += 1
+                    for place in start..<next {
+                        let rank = switch ties {
+                        case .skip: ExactDecimal(start + 1)
+                        case .dense: ExactDecimal(dense)
+                        case .distinct: ExactDecimal(place + 1)
+                        case .mean: ExactDecimal(start + 1 + next) * .half
+                        }
+                        output[present[place].0] = try .value(rank.json(at: path))
+                    }
+                    start = next
                 }
             case .window(let window):
                 let rows = try sequence()
                 let windows = try moving(window, over: rows.map { values[$0] })
                 for (row, result) in zip(rows, windows) {
                     guard let result else { continue }
-                    output[row] = .value(result.value.json)
+                    output[row] = try .value(result.value.json(at: path))
                     isRounded = isRounded || result.isRounded
                 }
             case .normalize(let normalization):
@@ -275,7 +360,7 @@ extension Evaluation {
                     let count = ExactDecimal(present.count), total = present.total
                     let root = (count * count * variance.numerator).squareRoot(over: variance.denominator, digits: definition.digits + 10)
                     isRounded = isRounded || root.isRounded
-                    for row in partition { if let value = values[row] { output[row] = divide(count * value - total, by: root.value) } }
+                    for row in partition { if let value = values[row] { output[row] = try divide(count * value - total, by: root.value) } }
                     continue
                 case .domains(let domains):
                     let key = within.map { table.groups[partition[0]].cells[$0] }
@@ -289,19 +374,19 @@ extension Evaluation {
                     let (low, high) = zero < one ? (zero, one) : (one, zero)
                     if let stray = partition.first(where: { values[$0].map { $0 < low || high < $0 } ?? false }) {
                         throw PivotError(.outsideDomain, at: "\(path).domains", row: table.groups[stray].rows.first.map(origin),
-                                         "\(values[stray]!.json) lies outside the declared domain.")
+                                         "\(values[stray]!) lies outside the declared domain.")
                     }
                 }
                 guard !span.isZero else { continue }
-                for row in partition { if let value = values[row] { output[row] = divide(value - zero, by: span) } }
+                for row in partition { if let value = values[row] { output[row] = try divide(value - zero, by: span) } }
             case .allocate(let allocation):
                 if let row = partition.first(where: { values[$0]?.isNegative ?? false }) {
                     throw PivotError(.outsideDomain, at: path, row: table.groups[row].rows.first.map(origin),
-                                     "\(values[row]!.json) is negative and can't be shown in units.")
+                                     "\(values[row]!) is negative and can't be shown in units.")
                 }
                 let present = partition.compactMap { row in values[row].map { (row, $0) } }
                 for (row, units, isExact) in try allocate(allocation, present, in: table, at: path) {
-                    output[row] = .value(units.json)
+                    output[row] = try .value(units.json(at: path))
                     isRounded = isRounded || !isExact
                 }
             }
@@ -310,15 +395,35 @@ extension Evaluation {
         let isAdditive: Bool? = switch calculation.operation {
         case .share: calculation.within.isEmpty ? base.isAdditive : false
         case .allocate: true
+        case .arithmetic: combined?.isAdditive
+        case .absolute, .round, .fill(.value): base.isAdditive
         default: false
         }
-        let keepsUnit = switch calculation.operation {
-        case .cumulative, .difference: true
-        case .window(let window): window.function != .count
-        case .share, .rank, .ratio, .normalize, .allocate: false
+        let unit = switch calculation.operation {
+        case .cumulative(.sum), .cumulative(.min), .cumulative(.max), .difference, .absolute, .round, .fill, .smooth: base.unit
+        case .window(let window): window.function == .count ? nil : base.unit
+        case .arithmetic: combined?.unit
+        case .share, .cumulative, .rank, .ratio, .normalize, .allocate: nil as String?
         }
-        table.columns.append(PivotResult.Column(name: calculation.name, role: .measure, unit: keepsUnit ? base.unit : nil,
+        table.columns.append(PivotResult.Column(name: calculation.name, role: .measure, unit: unit,
                                                 isAdditive: isAdditive, isRounded: isRounded))
+    }
+
+    /// The numbers of a column and what is known about them. The edges of a bin are columns too.
+    private func input(_ name: String, in table: Table, at path: String, member: String) throws
+        -> (values: [ExactDecimal?], column: PivotResult.Column) {
+        if table.position(name) == nil || bins[name] != nil {
+            for (position, column) in table.columns.enumerated() {
+                guard let scale = bins[column.name], let edge = outputNames(column.name).firstIndex(of: name) else { continue }
+                return (table.groups.map { group in
+                    guard case .bin(let bin) = group.cells[position] else { return nil }
+                    let edges = scale.edges(of: bin)
+                    return edge == 0 ? edges.lower : edges.upper
+                }, column)
+            }
+        }
+        let position = try position(name, in: table, at: "\(path).\(member)")
+        return try (numbers(position, in: table, at: path), table.columns[position])
     }
 
     /// A column as numbers, nil where there is no value.
@@ -388,21 +493,8 @@ extension Evaluation {
         case .unitSize(let size, let rounding):
             let size = try exact(size, "\(path).unitSize", nil)
             return try values.map { row, value in
-                let whole = value.flooredQuotient(by: size)
-                let rest = value - whole * size
-                if rest.isZero { return (row, whole, true) }
-                let next = whole + ExactDecimal(1)
-                switch rounding {
-                case .down: return (row, whole, false)
-                case .up: return (row, next, false)
-                case .nearest:
-                    let twice = rest + rest
-                    let isEven = (whole.integer ?? 0) % 2 == 0
-                    return (row, twice < size || (!(size < twice) && isEven) ? whole : next, false)
-                case .exact:
-                    throw PivotError(.outsideDomain, at: "\(path).rounding", row: table.groups[row].rows.first.map(origin),
-                                     "\(value.json) isn't a whole number of units.")
-                }
+                let (count, isExact) = try whole(value, of: size, rounding, at: path, row: table.groups[row].rows.first.map(origin))
+                return (row, count, isExact)
             }
         }
     }
@@ -451,7 +543,7 @@ extension Evaluation {
                     } else {
                         break
                     }
-                    groups.append(Group(cells: key + [.value(.number(JSONNumber(integer: index))), .value(open.json), .value(close.json)],
+                    groups.append(try Group(cells: key + [.value(.number(JSONNumber(integer: index))), .value(open.json(at: "sequence")), .value(close.json(at: "sequence"))],
                                         rows: table.groups[row].rows))
                     index += 1
                     try checkpoint(groups.count)
@@ -480,7 +572,7 @@ extension Evaluation {
             guard let count else { continue }
             guard let count = count.integer, count >= 0 else {
                 throw PivotError(.wrongType, at: "expand.by", row: group.rows.first.map(origin),
-                                 "\(count.json) isn't a whole number of repetitions.")
+                                 "\(count) isn't a whole number of repetitions.")
             }
             let (size, overflow) = groups.count.addingReportingOverflow(count)
             try checkSize(overflow ? .max : size)
@@ -569,12 +661,12 @@ extension Evaluation {
                 columns.append(output)
             }
         }
-        var rows = table.groups.map { group in
-            PivotResult.Row(values: zip(table.columns, group.cells).flatMap { column, cell -> [JSON?] in
+        var rows = try table.groups.map { group in
+            PivotResult.Row(values: try zip(table.columns, group.cells).flatMap { column, cell -> [JSON?] in
                 guard let scale = bins[column.name] else { return [cell.json] }
                 guard case .bin(let position) = cell else { return [cell.json, cell.json] }
                 let edges = scale.edges(of: position)
-                return [edges.lower, edges.upper]
+                return try [edges.lower.json(at: column.name), edges.upper.json(at: column.name)]
             }, sourceRows: sourceRows(of: group))
         }
         if !definition.output.isEmpty {

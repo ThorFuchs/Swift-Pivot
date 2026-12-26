@@ -78,10 +78,10 @@ extension Evaluation {
             precondition(parts.count < 2, "distinct values of two parts can overlap")
             return (count == 0 ? empty ?? integer(0) : integer(parts[0].distinct!), false)
         case _ where count == 0: return (empty, false)
-        case .sum: return (total().json, false)
+        case .sum: return try (total().json(at: path), false)
         case .mean:
             let mean = total().divided(by: ExactDecimal(count), digits: definition.digits)
-            return (mean.value.json, mean.isRounded)
+            return try (mean.value.json(at: path), mean.isRounded)
         case .min: return try (extreme(parts.compactMap(\.least)) { Self.isLess($0, $1) }, false)
         case .max: return try (extreme(parts.compactMap(\.greatest)) { Self.isLess($1, $0) }, false)
         default: preconditionFailure("\(measure.operation.name) needs the values themselves")

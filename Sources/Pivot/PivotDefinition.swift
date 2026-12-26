@@ -38,10 +38,13 @@ public struct PivotDefinition: Hashable, Sendable {
     public var expand: Expansion?
     /// The columns to return, in this order. Empty: all of them.
     public var output: [Output]
-    /// Significant digits of a division that doesn't come out even.
+    /// Significant digits of a division that doesn't come out even. With at
+    /// most ``doubleDigits``, reading the result as a `Double` and writing it again loses nothing.
     public var digits: Int
 
     public static let defaultDigits = 34
+    /// As many significant digits as every `Double` keeps: 15. For results that a drawing or another program reads as `Double`.
+    public static let doubleDigits = 15
 
     public init(unpivot: Unpivot? = nil, filter: [Condition] = [], derive: [Derivation] = [], groupBy: [String] = [], measures: [Measure] = [],
                 select: [String] = [], complete: [Completion] = [], pivot: Pivot? = nil,
@@ -129,15 +132,47 @@ public struct PivotDefinition: Hashable, Sendable {
             /// The column combined with another one or a constant. Without
             /// either value, or divided by 0, there is no value.
             case arithmetic(Arithmetic, Operand)
+            /// The value without its sign.
+            case absolute
+            /// The nearest multiple of `to`, or the next one down or up.
+            case round(to: JSONNumber, Rounding)
+            /// The calendar days since another date. The times of day don't count.
+            case daysSince(Since)
+            /// Other values for the ones listed, such as a region for a country.
+            case recode([Recoding], unlisted: Unlisted = .reject)
+            /// One text from this column and `with`. A list, as the measure
+            /// `list` makes one, counts as its items. What is missing is left out.
+            case join(with: [String] = [], separator: String)
+            /// The number that a text holds, such as `"170141183460469231731687303715884105727"`.
+            case number
         }
 
-        public enum Arithmetic: String, Hashable, Sendable, CaseIterable {
-            case add, subtract, multiply, divide
-        }
-
-        public enum Operand: Hashable, Sendable {
+        /// The date to count from.
+        public enum Since: Hashable, Sendable {
             case column(String)
-            case constant(JSONNumber)
+            /// `2026-01-31`, with or without a time.
+            case date(String)
+        }
+
+        /// The values that become `result`.
+        public struct Recoding: Hashable, Sendable {
+            public var values: [JSON]
+            public var result: JSON
+
+            public init(_ values: [JSON], as result: JSON) {
+                self.values = values
+                self.result = result
+            }
+        }
+
+        /// What becomes of a value that no recoding lists.
+        public enum Unlisted: Hashable, Sendable {
+            /// It stops the evaluation.
+            case reject
+            /// It stays as it is.
+            case keep
+            /// It becomes this one.
+            case value(JSON)
         }
 
         public var name: String
@@ -149,6 +184,25 @@ public struct PivotDefinition: Hashable, Sendable {
             self.column = column
             self.operation = operation
         }
+    }
+
+    public enum Arithmetic: String, Hashable, Sendable, CaseIterable {
+        case add, subtract, multiply, divide
+    }
+
+    /// The other side of an ``Arithmetic``.
+    public enum Operand: Hashable, Sendable {
+        case column(String)
+        case constant(JSONNumber)
+    }
+
+    public enum Rounding: String, Hashable, Sendable, CaseIterable {
+        /// To the nearest one, a half to the even one.
+        case nearest
+        case down
+        case up
+        /// Not at all: a value that would have to be rounded is an error.
+        case exact
     }
 
     public struct Bins: Hashable, Sendable {
@@ -207,6 +261,12 @@ public struct PivotDefinition: Hashable, Sendable {
         case weekday
         /// The number 0 to 23. The date needs a time.
         case hour
+        /// The number 1 to 31.
+        case dayOfMonth = "day-of-month"
+        /// The number 1 to 366.
+        case dayOfYear = "day-of-year"
+        /// The number 1 to 53 of the ISO 8601 week.
+        case weekOfYear = "week-of-year"
     }
 
     public struct Measure: Hashable, Sendable {
@@ -218,6 +278,13 @@ public struct PivotDefinition: Hashable, Sendable {
             case mean
             case min
             case max
+            /// The value that comes first or last in this order, such as the
+            /// opening price. Two rows in the same place with different
+            /// values are an error, because nothing says which one counts.
+            case first(by: [SortKey])
+            case last(by: [SortKey])
+            /// The different values in ascending order, as a JSON array.
+            case list
             /// The middle value, or the mean of the two in the middle.
             case median
             /// The value below which the share `probability` of the values lies.
@@ -238,6 +305,9 @@ public struct PivotDefinition: Hashable, Sendable {
                 case .mean: "mean"
                 case .min: "min"
                 case .max: "max"
+                case .first: "first"
+                case .last: "last"
+                case .list: "list"
                 case .median: "median"
                 case .quantile: "quantile"
                 case .variance: "variance"
@@ -256,13 +326,16 @@ public struct PivotDefinition: Hashable, Sendable {
         public var empty: JSONNumber?
         /// The column that says how much each value counts, for a mean.
         public var weight: String?
+        /// Measures only the rows of the group that meet every condition.
+        public var filter: [Condition]
 
         public init(_ name: String, _ operation: Operation, of column: String? = nil, weight: String? = nil,
-                    empty: JSONNumber? = nil) {
+                    filter: [Condition] = [], empty: JSONNumber? = nil) {
             self.name = name
             self.operation = operation
             self.column = column
             self.weight = weight
+            self.filter = filter
             self.empty = empty
         }
     }
@@ -333,10 +406,11 @@ public struct PivotDefinition: Hashable, Sendable {
         public enum Operation: Hashable, Sendable {
             /// The value divided by its partition's total.
             case share
-            /// The running total in `order`.
-            case cumulative
-            /// 1 for the largest value. Equal values share a rank and the next one is skipped.
-            case rank
+            /// What the values up to this one add up to in `order`, or their
+            /// smallest, largest, product or share of the total.
+            case cumulative(Accumulation = .sum)
+            /// 1 for the largest or the smallest value.
+            case rank(from: End = .largest, ties: Ties = .skip)
             /// The value minus the one it is compared with.
             case difference(to: Reference)
             /// The value divided by the one it is compared with. Without one, or if it is 0, there is no value.
@@ -347,6 +421,17 @@ public struct PivotDefinition: Hashable, Sendable {
             case normalize(Normalization)
             /// Whole units in proportion to the value.
             case allocate(Allocation)
+            /// The value combined with another column of the result or a constant.
+            case arithmetic(Arithmetic, Operand)
+            /// The value without its sign.
+            case absolute
+            /// The nearest multiple of `to`, or the next one down or up.
+            case round(to: JSONNumber, Rounding)
+            /// A value where there is none.
+            case fill(Filling)
+            /// Exponential smoothing in `order`: `factor` parts of the value
+            /// and the rest of the smoothed one before. It starts at the first value.
+            case smooth(factor: JSONNumber)
 
             /// The operation in the JSON form.
             public var name: String {
@@ -359,8 +444,48 @@ public struct PivotDefinition: Hashable, Sendable {
                 case .window: "window"
                 case .normalize: "normalize"
                 case .allocate: "allocate"
+                case .arithmetic(let arithmetic, _): arithmetic.rawValue
+                case .absolute: "absolute"
+                case .round: "round"
+                case .fill: "fill"
+                case .smooth: "smooth"
                 }
             }
+        }
+
+        public enum Accumulation: String, Hashable, Sendable, CaseIterable {
+            case sum, min, max
+            /// Growth factors to an index, for example.
+            case product
+            /// The running total divided by the whole. The last one is exactly 1.
+            case share
+        }
+
+        public enum End: String, Hashable, Sendable, CaseIterable {
+            case largest, smallest
+        }
+
+        /// The ranks of equal values.
+        public enum Ties: String, Hashable, Sendable, CaseIterable {
+            /// The same one, and the next ones are left out: 1, 2, 2, 4.
+            case skip
+            /// The same one, without gaps: 1, 2, 2, 3.
+            case dense
+            /// The mean of their places: 1, 2.5, 2.5, 4.
+            case mean
+            /// Their own, by `order` and then by row: 1, 2, 3, 4.
+            case distinct
+        }
+
+        public enum Filling: Hashable, Sendable {
+            /// The last value before it in `order`.
+            case previous
+            /// The first value after it in `order`.
+            case next
+            /// On the straight line between the two, as if the rows were
+            /// equally far apart. Nothing is added before the first or after the last value.
+            case linear
+            case value(JSONNumber)
         }
 
         /// What a value is compared with.
@@ -428,15 +553,6 @@ public struct PivotDefinition: Hashable, Sendable {
             case units(Int)
             /// One unit for this much of the value.
             case unitSize(JSONNumber, Rounding)
-        }
-
-        public enum Rounding: String, Hashable, Sendable, CaseIterable {
-            /// To the nearest unit, a half to the even one.
-            case nearest
-            case down
-            case up
-            /// Not at all: a value that isn't a whole number of units is an error.
-            case exact
         }
 
         public var name: String

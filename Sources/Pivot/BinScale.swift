@@ -49,7 +49,7 @@ struct BinScale {
         }
         let offset = value - origin
         // (a, b] is [a, b) mirrored.
-        let quotient = isLeftClosed ? offset.flooredQuotient(by: width) : -((-offset).flooredQuotient(by: width)) - ExactDecimal(1)
+        let quotient = isLeftClosed ? offset.flooredQuotient(by: width) : -((-offset).flooredQuotient(by: width)) - .one
         guard let position = quotient.integer else {
             throw PivotError(.limitExceeded, at: path, row: row, "The value is too many bins away from the origin.")
         }
@@ -67,9 +67,9 @@ struct BinScale {
         return first..<(last + 1)
     }
 
-    func edges(of position: Int) -> (lower: JSON, upper: JSON) {
-        guard bounds.isEmpty else { return (bounds[position].json, bounds[position + 1].json) }
+    func edges(of position: Int) -> (lower: ExactDecimal, upper: ExactDecimal) {
+        guard bounds.isEmpty else { return (bounds[position], bounds[position + 1]) }
         let lower = origin + width * ExactDecimal(position)
-        return (lower.json, (lower + width).json)
+        return (lower, lower + width)
     }
 }
