@@ -1,33 +1,33 @@
 /* Documentation site of Swift Pivot, after the one of Swift Math Engine. Colours from Docs/Identity. */
 :root {
-  --ink: #22200f;
-  --muted: #5b5a4c;
-  --accent: #6b5200;
-  --accent-strong: #4d3b00;
-  --accent-soft: #f6efd9;
-  --wash: #fdfcf8;
+  --ink: #281b1d;
+  --muted: #685153;
+  --accent: #883443;
+  --accent-strong: #721f31;
+  --accent-soft: #f7e7e8;
+  --wash: #fdf9f9;
   --surface: #ffffff;
-  --line: #e6dfc8;
-  --code-bg: #f8f4e7;
+  --line: #e2d6d6;
+  --code-bg: #f6f0f0;
   --warn-bg: #fff4d6;
   --warn-ink: #5c4300;
   --radius: 14px;
-  --shadow: 0 1px 2px rgba(34, 32, 15, .06), 0 8px 24px rgba(107, 82, 0, .08);
+  --shadow: 0 1px 2px rgba(36, 24, 24, .06), 0 8px 24px rgba(136, 52, 67, .08);
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "IBM Plex Sans", Inter, system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --ink: #f3f0e4;
-    --muted: #c1bdab;
-    --accent: #ebbe45;
-    --accent-strong: #f6dc8c;
-    --accent-soft: #332c17;
-    --wash: #1b1a14;
-    --surface: #24221a;
-    --line: #433d28;
-    --code-bg: #15140f;
+    --ink: #f5eae8;
+    --muted: #c4afaa;
+    --accent: #ffa995;
+    --accent-strong: #ffb6a1;
+    --accent-soft: #432c27;
+    --wash: #1e1513;
+    --surface: #281d1b;
+    --line: #4c3833;
+    --code-bg: #150f0d;
     --warn-bg: #3b3218;
     --warn-ink: #f6e2a6;
     --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px rgba(0, 0, 0, .25);
