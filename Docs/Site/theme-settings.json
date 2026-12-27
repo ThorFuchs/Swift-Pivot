@@ -2,24 +2,24 @@
   "meta": {},
   "theme": {
     "color": {
-      "documentation-intro-fill": "radial-gradient(circle at top, #8a6b06 0%, #6B5200 45%, #3a2d00 100%)",
-      "documentation-intro-accent": "#EBBE45",
+      "documentation-intro-fill": "radial-gradient(circle at top, #a34655 0%, #883443 45%, #4a1822 100%)",
+      "documentation-intro-accent": "#FFA995",
       "link": {
-        "light": "#6B5200",
-        "dark": "#EBBE45"
+        "light": "#883443",
+        "dark": "#FFA995"
       },
       "nav-link-color": {
-        "light": "#6B5200",
-        "dark": "#EBBE45"
+        "light": "#883443",
+        "dark": "#FFA995"
       },
-      "nav-dark-link-color": "#EBBE45",
+      "nav-dark-link-color": "#FFA995",
       "fill-light-blue-secondary": {
-        "light": "#F6EFD9",
-        "dark": "#332C17"
+        "light": "#f7e7e8",
+        "dark": "#432c27"
       },
       "documentation-intro-title": "#ffffff",
       "documentation-intro-figure": "#ffffff",
-      "documentation-intro-eyebrow": "#F6DC8C"
+      "documentation-intro-eyebrow": "#FFC9BC"
     }
   },
   "features": {
