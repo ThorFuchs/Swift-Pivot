@@ -20,7 +20,8 @@
   "modules": [
     {"name": "Pivot", "platforms": "Apple platforms, Linux", "entry": "PivotDefinition"},
     {"name": "PivotStatistics", "platforms": "Apple platforms, Linux", "entry": "PivotPipeline"},
-    {"name": "PivotSQLite", "platforms": "macOS, iOS, Linux, with the trait SQLite", "entry": "SQLitePivotSource"}
+    {"name": "PivotSQLite", "platforms": "macOS, iOS, Linux, with the trait SQLite", "entry": "SQLitePivotSource"},
+    {"name": "PivotColumnar", "platforms": "macOS, iOS, Linux, with the trait Columnar", "entry": "ColumnarPivotSource"}
   ],
   "articles": [
     {"module": "Pivot", "file": "Steps"},

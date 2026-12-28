@@ -54,6 +54,20 @@ jobs:
       - name: The shared calculations hold without Swift
         run: python3 Scripts/check-calculations.py
 
+  # Compiling DuckDB takes most of the time, so this job does nothing else.
+  columnar:
+    needs: [linux]
+    if: needs.linux.outputs.prose != 'true'
+    name: Linux / Swift 6.4 / Columnar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container: swift:6.4.2-noble
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: swift test --traits Columnar --filter PivotColumnarTests
+
   apple:
     needs: [linux]
     if: needs.linux.outputs.prose != 'true'
@@ -76,7 +90,7 @@ jobs:
 
   platform-result:
     name: Pivot platform qualification
-    needs: [linux, apple]
+    needs: [linux, columnar, apple]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -85,5 +99,6 @@ jobs:
         env:
           PASSED: >-
             ${{ needs.linux.result == 'success' &&
+                needs.columnar.result == (needs.linux.outputs.prose == 'true' && 'skipped' || 'success') &&
                 needs.apple.result == (needs.linux.outputs.prose == 'true' && 'skipped' || 'success') }}
         run: test "$PASSED" = true

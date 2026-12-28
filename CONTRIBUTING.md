@@ -12,6 +12,7 @@ You need Swift 6.2 or later. CI runs these on Linux and macOS:
 |---|---|
 | Tests | `swift test` |
 | Tests with SQLite | `swift test --traits SQLite` |
+| Tests with DuckDB, which it compiles first | `swift test --traits Columnar --filter PivotColumnarTests` |
 | Recipes against the diagram catalogue | `RECIPE_OUTPUT=/tmp swift test --filter recipesRun`, then `python3 Scripts/check-recipes.py /tmp/results.json path/to/Swift-Diagram-Catalog` |
 | Shared calculations, without Swift | `python3 Scripts/check-calculations.py`, see [Docs/CALCULATIONS.md](Docs/CALCULATIONS.md) |
 | Documentation site | `bash Scripts/Docs/site.sh --out /tmp/site`, see [Docs/DOCS-SITE.md](Docs/DOCS-SITE.md) |
@@ -24,8 +25,8 @@ You need Swift 6.2 or later. CI runs these on Linux and macOS:
 - **No silent choice.** What changes the numbers is part of the definition. What can't be computed is a `PivotError` with its place and row.
 - **Source rows.** Every row of a result names the rows it came from.
 - **No diagrams.** The package knows tables. How they are drawn is for others to know.
-- **The JSON form** stays readable within a major version. A new step or member goes into the parser, the writer, `Schema/pipeline.schema.json`, the page *The steps of a definition* and, if SQLite can do it, `PivotSQLite`. The tests compare parser and schema, and memory and SQLite.
-- **Few dependencies.** Swift-JSON, and Swift-SQLite behind its trait.
+- **The JSON form** stays readable within a major version. A new step or member goes into the parser, the writer, `Schema/pipeline.schema.json`, the page *The steps of a definition* and, if a database can do it, `PivotSQLite` and `PivotColumnar`. The tests compare parser and schema, and memory and the databases.
+- **Few dependencies.** Swift-JSON, and Swift-SQLite and Swift-Columnar behind their traits.
 
 Every public declaration has a documentation comment. Note what users see under *Unreleased* in [CHANGELOG.md](CHANGELOG.md).
 

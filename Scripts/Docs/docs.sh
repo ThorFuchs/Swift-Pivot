@@ -27,13 +27,15 @@ trap 'rm -rf "$work"' EXIT
 docc=(docc)
 if [[ "$(uname -s)" == "Darwin" ]]; then docc=(xcrun docc); fi
 
-# PivotSQLite is empty without its trait.
-log="$(swift package --traits SQLite dump-symbol-graph --minimum-access-level public 2>&1)" || { echo "$log"; exit 1; }
+# The adapters are empty without their traits. Releases before 1.1 have no PivotColumnar.
+modules=(Pivot PivotStatistics PivotSQLite) traits=SQLite
+if [[ -d Sources/PivotColumnar ]]; then modules+=(PivotColumnar) traits+=,Columnar; fi
+log="$(swift package --traits "$traits" dump-symbol-graph --minimum-access-level public 2>&1)" || { echo "$log"; exit 1; }
 graphs="$(sed -n 's/^Files written to //p' <<<"$log" | tail -1)"
 [[ -d "$graphs" ]] || { echo "$log"; echo "error: no symbol graphs" >&2; exit 1; }
 
 : > "$out/modules.txt"
-for module in Pivot PivotStatistics PivotSQLite; do
+for module in "${modules[@]}"; do
     python3 - "$graphs/$module.symbols.json" <<'EOF'
 import json, sys
 symbols = json.load(open(sys.argv[1]))['symbols']
