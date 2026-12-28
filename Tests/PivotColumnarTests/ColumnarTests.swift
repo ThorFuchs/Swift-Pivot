@@ -64,7 +64,7 @@ struct ColumnarTests {
 
     @Test func gathersTheTimesOfADay() async throws {
         let engine = try await engine("""
-            CREATE TABLE visits AS SELECT TIMESTAMPTZ '2026-01-31 00:00:00+00' + to_minutes(range) AS at,
+            CREATE TABLE visits AS SELECT CAST(TIMESTAMP '2026-01-31' + to_minutes(range) AS TIMESTAMPTZ) AS at,
                 strftime(TIMESTAMP '2026-01-31' + to_minutes(range), '%Y-%m-%dT%H:%M:%SZ') AS written FROM range(2880)
             """)
         for column in ["at", "written"] {

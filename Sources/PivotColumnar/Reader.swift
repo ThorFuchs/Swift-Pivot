@@ -196,23 +196,29 @@ struct Reader {
     /// up its millionths is exact.
     private static let decimals = 6
 
-    /// What DuckDB computes for a measure, and how each of it leaves the database.
-    private func summary(_ measure: PivotDefinition.Measure, _ column: Column) -> [(sql: String, written: (String) -> String)] {
-        func plain(_ sql: String) -> (sql: String, written: (String) -> String) { (sql, { $0 }) }
-        let value = column.sql, count = plain("count(\(value))")
-        let extremes = ["min", "max"].map { (sql: "\($0)(\(value))", written: column.written) }
+    /// Something that DuckDB computes for a measure. A value of the column leaves the database as one.
+    private struct Part {
+        let sql: String
+        var column: Column?
+
+        func written(_ value: String) -> String { column?.written(value) ?? value }
+    }
+
+    private func summary(_ measure: PivotDefinition.Measure, _ column: Column) -> [Part] {
+        let value = column.sql, count = Part(sql: "count(\(value))")
+        let extremes = ["min", "max"].map { Part(sql: "\($0)(\(value))", column: column) }
         switch (measure.operation, column.kind) {
-        case (.count, _): return [plain("count(\(quoted(column.name)))")]
-        case (.countDistinct, _): return [count] + extremes + [plain("count(DISTINCT \(value))")]
+        case (.count, _): return [Part(sql: "count(\(quoted(column.name)))")]
+        case (.countDistinct, _): return [count] + extremes + [Part(sql: "count(DISTINCT \(value))")]
         case (.min, _), (.max, _): return [count] + extremes
-        case (_, .integer), (_, .decimal): return [count, plain("sum(\(value))")]
+        case (_, .integer), (_, .decimal): return [count, Part(sql: "sum(\(value))")]
         default:
             let number = column.kind == .float ? column.written(value) : value
             let units = "TRY_CAST(round(\(number) * 1e\(Self.decimals)) AS BIGINT)"
             return [count,
-                    plain("sum(\(units)) FILTER (WHERE abs(\(number)) < 1e9)"),
+                    Part(sql: "sum(\(units)) FILTER (WHERE abs(\(number)) < 1e9)"),
                     // What that doesn't add up exactly.
-                    plain("count(*) FILTER (WHERE \(value) IS NOT NULL AND (abs(\(number)) < 1e9 AND \(units) / 1e\(Self.decimals) = \(number)) IS NOT TRUE)")]
+                    Part(sql: "count(*) FILTER (WHERE \(value) IS NOT NULL AND (abs(\(number)) < 1e9 AND \(units) / 1e\(Self.decimals) = \(number)) IS NOT TRUE)")]
         }
     }
 
