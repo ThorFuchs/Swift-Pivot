@@ -10,13 +10,13 @@ package struct GatheredRows: Sendable {
         /// The rows with a value.
         package var count: Int
         /// The sum is the total of `units × 10^exponent`.
-        package var sum: [(units: Int, exponent: Int)]
+        package var sum: [(units: Int128, exponent: Int)]
         package var least: JSON?
         package var greatest: JSON?
         /// Only known where no two gathered rows fall into the same group.
         package var distinct: Int?
 
-        package init(count: Int, sum: [(units: Int, exponent: Int)] = [], least: JSON? = nil, greatest: JSON? = nil,
+        package init(count: Int, sum: [(units: Int128, exponent: Int)] = [], least: JSON? = nil, greatest: JSON? = nil,
                      distinct: Int? = nil) {
             self.count = count
             self.sum = sum

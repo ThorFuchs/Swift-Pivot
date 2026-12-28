@@ -147,47 +147,11 @@ struct Reader {
     // MARK: Plan
 
     private func plan(_ table: Table, filter: Fragment?, refused: Set<Int>, separatesTypes: Bool) -> Query {
-        let d = definition
-        // Used as a value, or only for the period of a date (true if the hour matters).
-        var byValue: Set<String> = [], periods: [String: Bool] = [:]
-        if filter == nil { for condition in d.filter { condition.collectColumns(into: &byValue) } }
-        if let unpivot = d.unpivot { byValue.formUnion(unpivot.columns.map(\.column)) }
-        for derivation in d.derive {
-            if case .datePart(let part) = derivation.operation {
-                periods[derivation.column] = periods[derivation.column] == true || part == .hour
-            } else {
-                byValue.formUnion(derivation.inputs)
-            }
-        }
-        byValue.formUnion(d.groupBy)
-        byValue.formUnion(d.select)
-
-        let isGrouped = d.select.isEmpty && d.unpivot == nil
-        var summarized: [Int] = [], distinct: [Int] = []
-        for (index, measure) in d.measures.enumerated() {
-            for condition in measure.filter { condition.collectColumns(into: &byValue) }
-            byValue.formUnion(measure.operation.order.map(\.column))
-            guard let column = measure.column else { continue }
-            if isGrouped, table.columnNames.contains(column), !refused.contains(index), measure.weight == nil, measure.filter.isEmpty {
-                if [.count, .sum, .mean, .min, .max].contains(measure.operation) { summarized.append(index); continue }
-                if measure.operation == .countDistinct { distinct.append(index); continue }
-            }
-            byValue.insert(column)
-            if let weight = measure.weight { byValue.insert(weight) }
-        }
-        // Distinct values can't be put together from parts, so every row SQLite returns has to be a whole group.
-        let mergesMembers = d.top.map { $0.others != nil || d.groupBy.count > 1 } ?? false
-        if d.derive.isEmpty, !mergesMembers, !separatesTypes, byValue == Set(d.groupBy) {
-            summarized = (summarized + distinct).sorted()
-        } else {
-            for index in distinct { byValue.insert(d.measures[index].column!) }
-        }
-
-        // Derived and unpivoted columns aren't in the table.
-        let columns = byValue.union(periods.keys).intersection(table.columnNames).sorted()
-        let dimensions = columns.map { column in
+        let plan = GatheringPlan(definition, columnNames: table.columnNames, testsConditions: filter == nil, refused: refused,
+                                 splitsGroups: separatesTypes)
+        let dimensions = plan.columns.map { column in
             let name = quoted(column)
-            guard isGrouped, !byValue.contains(column), let needsHour = periods[column] else { return Dimension(column: column, sql: name) }
+            guard let needsHour = plan.period(of: column) else { return Dimension(column: column, sql: name) }
             // The 11th character parts the date from the time, and the 14th the hour from the minute.
             let separator = needsHour ? " AND substr(\(name), 14, 1) = ':'" : " AND length(\(name)) > 11"
             return Dimension(column: column, sql: """
@@ -195,7 +159,7 @@ struct Reader {
                 THEN substr(\(name), 1, \(needsHour ? 13 : 10)) ELSE \(name) END
                 """)
         }
-        return Query(table: table, filter: filter, dimensions: dimensions, summarized: summarized, isGrouped: isGrouped,
+        return Query(table: table, filter: filter, dimensions: dimensions, summarized: plan.summarized, isGrouped: plan.isGrouped,
                      separatesTypes: separatesTypes)
     }
 
@@ -291,7 +255,7 @@ struct Reader {
             }
         default:
             guard parts[3].integer ?? 0 == 0 else { return nil }
-            summary.sum = [(Int(parts[1].integer ?? 0), 0), (Int(parts[2].integer ?? 0), -Self.decimals)]
+            summary.sum = [(Int128(parts[1].integer ?? 0), 0), (Int128(parts[2].integer ?? 0), -Self.decimals)]
         }
         return summary
     }
@@ -306,20 +270,6 @@ extension SQLiteRawValue {
         case .integer(let value): value.magnitude >= firstInexactInteger
         case .real(let value): value.magnitude >= Double(firstInexactInteger)
         default: false
-        }
-    }
-}
-
-extension PivotDefinition.Measure.Operation {
-    var adds: Bool { self == .sum || self == .mean }
-}
-
-extension PivotDefinition.Condition {
-    func collectColumns(into columns: inout Set<String>) {
-        switch self {
-        case .column(let column, _): columns.insert(column)
-        case .not(let inner): inner.collectColumns(into: &columns)
-        case .any(let list), .all(let list): for inner in list { inner.collectColumns(into: &columns) }
         }
     }
 }

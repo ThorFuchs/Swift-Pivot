@@ -10,13 +10,17 @@ let package = Package(
         .library(name: "PivotStatistics", targets: ["PivotStatistics"]),
         // Empty unless the SQLite trait is enabled. Only then does SwiftPM resolve Swift-SQLite.
         .library(name: "PivotSQLite", targets: ["PivotSQLite"]),
+        // The same with the Columnar trait and Swift-Columnar.
+        .library(name: "PivotColumnar", targets: ["PivotColumnar"]),
     ],
     traits: [
         .trait(name: "SQLite", description: "Evaluates definitions on tables of a SQLite database (PivotSQLite)."),
+        .trait(name: "Columnar", description: "Evaluates definitions on Parquet files and tables of DuckDB (PivotColumnar)."),
     ],
     dependencies: [
         .package(url: "https://github.com/ThorFuchs/Swift-JSON.git", from: "2.0.0"),
         .package(url: "https://github.com/ThorFuchs/Swift-SQLite.git", from: "1.8.0"),
+        .package(url: "https://github.com/ThorFuchs/Swift-Columnar.git", from: "0.1.0"),
     ],
     targets: [
         .target(name: "Pivot", dependencies: [.product(name: "JSON", package: "Swift-JSON")]),
@@ -26,6 +30,10 @@ let package = Package(
             "Pivot", .product(name: "JSON", package: "Swift-JSON"),
             .product(name: "SQLiteSwift", package: "Swift-SQLite", condition: .when(traits: ["SQLite"])),
         ]),
+        .target(name: "PivotColumnar", dependencies: [
+            "Pivot", .product(name: "JSON", package: "Swift-JSON"),
+            .product(name: "Columnar", package: "Swift-Columnar", condition: .when(traits: ["Columnar"])),
+        ]),
         .testTarget(name: "PivotTests", dependencies: ["Pivot", .product(name: "JSON", package: "Swift-JSON")]),
         .testTarget(name: "PivotStatisticsTests", dependencies: [
             "Pivot", "PivotStatistics", .product(name: "JSON", package: "Swift-JSON"), .product(name: "JSONSchema", package: "Swift-JSON"),
@@ -33,6 +41,10 @@ let package = Package(
         .testTarget(name: "PivotSQLiteTests", dependencies: [
             "Pivot", "PivotSQLite", .product(name: "JSON", package: "Swift-JSON"),
             .product(name: "SQLiteSwift", package: "Swift-SQLite", condition: .when(traits: ["SQLite"])),
+        ]),
+        .testTarget(name: "PivotColumnarTests", dependencies: [
+            "Pivot", "PivotColumnar", .product(name: "JSON", package: "Swift-JSON"),
+            .product(name: "Columnar", package: "Swift-Columnar", condition: .when(traits: ["Columnar"])),
         ]),
     ],
     swiftLanguageModes: [.v6]

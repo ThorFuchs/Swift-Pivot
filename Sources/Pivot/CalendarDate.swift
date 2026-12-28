@@ -2,12 +2,12 @@
 import JSON
 
 /// A day of the proleptic Gregorian calendar, read from `YYYY-MM-DD` with or without a time.
-struct CalendarDate {
+package struct CalendarDate {
     let year: Int, month: Int, day: Int
     /// As written; nil without a time.
     let hour: Int?
 
-    init?(_ text: String) {
+    package init?(_ text: String) {
         let bytes = Array(text.utf8)
         guard bytes.count == 10 || (bytes.count > 11 && [UInt8(ascii: "T"), UInt8(ascii: "t"), UInt8(ascii: " ")].contains(bytes[10])),
               bytes[4] == UInt8(ascii: "-"), bytes[7] == UInt8(ascii: "-") else { return nil }
