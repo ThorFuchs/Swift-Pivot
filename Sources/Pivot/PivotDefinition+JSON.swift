@@ -139,6 +139,9 @@ extension PivotDefinition.Condition {
         case "greater": test = try .isGreater(value())
         case "at-least": test = try .isAtLeast(value())
         case "in": test = try .isOneOf(members.array("values"))
+        case "contains":
+            guard let text = try value().stringValue else { throw members.malformed("value", "Expected a text.") }
+            test = try .contains(text, ignoresCase: members.flag("ignoreCase"))
         case "present": test = .isPresent
         case "missing": test = .isMissing
         default: throw members.unknown(op, for: "op")
@@ -164,10 +167,14 @@ extension PivotDefinition.Condition {
         case .isGreater(let value): ("greater", ("value", value))
         case .isAtLeast(let value): ("at-least", ("value", value))
         case .isOneOf(let values): ("in", ("values", .array(values)))
+        case .contains(let text, _): ("contains", ("value", .string(text)))
         case .isPresent: ("present", nil)
         case .isMissing: ("missing", nil)
         }
-        return .members([("column", .string(column)), ("op", .string(op))] + (operand.map { [$0] } ?? []))
+        var members: [(String, JSON)] = [("column", .string(column)), ("op", .string(op))]
+        if let operand { members.append(operand) }
+        if case .contains(_, ignoresCase: true) = test { members.append(("ignoreCase", true)) }
+        return .members(members)
     }
 }
 

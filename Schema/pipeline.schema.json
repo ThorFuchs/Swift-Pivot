@@ -58,6 +58,17 @@
         },
         {
           "type": "object",
+          "properties": {
+            "column": {"$ref": "#/$defs/name"},
+            "op": {"const": "contains"},
+            "value": {"type": "string"},
+            "ignoreCase": {"type": "boolean", "description": "Whether A and a are the same"}
+          },
+          "required": ["column", "op", "value"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
           "properties": {"column": {"$ref": "#/$defs/name"}, "op": {"enum": ["present", "missing"]}},
           "required": ["column", "op"],
           "additionalProperties": false

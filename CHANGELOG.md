@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `filter`: the test `contains` keeps texts with a given text in them, with `"ignoreCase": true` whatever the case. In Swift it is `.contains(_:ignoresCase:)`. `PivotSQLite` tests it in the database; if the case doesn't matter and the column has letters beyond ASCII, in memory. `Condition.Test` has this new case, so a `switch` over it without a `default` needs it.
 - `Examples/calculations.json`: rows, definitions and expected results for checking another client against this package, with the source rows of every result. `Scripts/check-calculations.py` derives them without Swift-Pivot. [Docs/CALCULATIONS.md](Docs/CALCULATIONS.md) says how to compare.
 
 ## 1.0.0

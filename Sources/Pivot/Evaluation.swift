@@ -978,6 +978,12 @@ struct Evaluation {
         case .isGreater(let operand): return try compare(operand) { _, greater in greater }
         case .isAtLeast(let operand): return try compare(operand) { less, _ in !less }
         case .isOneOf(let operands): return value.map(operands.contains) ?? false
+        case .contains(let part, let ignoresCase):
+            guard let value else { return false }
+            guard let text = value.stringValue else {
+                throw PivotError(.wrongType, at: path, row: row, "\(value) isn't a text.")
+            }
+            return ignoresCase ? text.simpleLowercase.hasScalars(of: part.simpleLowercase) : text.hasScalars(of: part)
         case .isPresent: return value != nil
         case .isMissing: return value == nil
         }
@@ -1002,4 +1008,19 @@ extension PivotDefinition.Measure.Operation {
         default: []
         }
     }
+}
+
+extension String {
+    /// Every scalar replaced with its lowercase one, as databases do it. `lowercased()`
+    /// also looks at the letters around, and can turn one scalar into two.
+    package var simpleLowercase: String {
+        var result = String.UnicodeScalarView()
+        // Only İ has two, an i and a dot, and the i is its lowercase scalar.
+        for scalar in unicodeScalars { result.append(scalar.properties.lowercaseMapping.unicodeScalars.first ?? scalar) }
+        return String(result)
+    }
+
+    /// Whether the scalars of a text follow one another somewhere in this one. In UTF-8
+    /// the bytes of one scalar never begin within another.
+    fileprivate func hasScalars(of part: String) -> Bool { part.isEmpty || utf8.firstRange(of: part.utf8) != nil }
 }

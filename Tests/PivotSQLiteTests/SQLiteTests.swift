@@ -120,6 +120,25 @@ struct SQLiteTests {
         try await compare(.init(filter: [.init("word", .isGreater("b"))], select: ["word"]), "words", in: database)
     }
 
+    @Test func findsTextsInTheDatabase() async throws {
+        let database = try await database("""
+            CREATE TABLE t (a TEXT, b);
+            INSERT INTO t VALUES ('North-East', 'Süd'), ('NORTH', 'SÜD'), ('South', 5), (NULL, NULL), ('100 %', '');
+            """)
+        func rowsRead(_ column: String, _ test: PivotDefinition.Condition.Test) async throws -> Int? {
+            try await compare(.init(filter: [.init(column, test)], measures: [.init("n", .count)]), "t", in: database)?.rowsRead
+        }
+        // One row leaves the database if it did the test itself.
+        #expect(try await rowsRead("a", .contains("North")) == 1)
+        #expect(try await rowsRead("a", .contains("nORTH", ignoresCase: true)) == 1)
+        #expect(try await rowsRead("a", .contains("%")) == 1)
+        // The number in the column is an error in both.
+        #expect(try await rowsRead("b", .contains("ü")) == nil)
+        try await database.write { transaction throws(SQLiteError) in try transaction.executeScript("DELETE FROM t WHERE b = 5;") }
+        #expect(try await rowsRead("b", .contains("ü")) == 1)
+        #expect(try #require(await rowsRead("b", .contains("ü", ignoresCase: true))) > 1)
+    }
+
     @Test func refusesWhatIsNotJSON() async throws {
         let database = try await database("""
             CREATE TABLE files (name TEXT, body, size REAL);

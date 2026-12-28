@@ -71,7 +71,7 @@ struct DifferentialTests {
         let number: JSON = try .number(parsing: ["0", "1", "2.5", "19.9", "1152921504606846976"].randomElement(using: &random)!)
         let fitting: JSON = ["a", "d"].contains(column) ? .string(["North", "2026", "5"].randomElement(using: &random)!) : number
         let operand = Int.random(in: 0..<5, using: &random) == 0 ? try operand(&random) : fitting
-        return switch Int.random(in: 0..<9, using: &random) {
+        return switch Int.random(in: 0..<10, using: &random) {
         case 0: .column(column, .isEqual(operand))
         case 1: .column(column, .isNotEqual(operand))
         case 2: .column(column, .isLess(operand))
@@ -80,6 +80,8 @@ struct DifferentialTests {
         case 5: .column(column, .isAtLeast(operand))
         case 6: try .column(column, .isOneOf([operand, self.operand(&random)]))
         case 7: .column(column, .isPresent)
+        case 8: .column(Int.random(in: 0..<5, using: &random) == 0 ? column : "a",
+                        .contains(["o", "NORTH", "ü", "Ü", "", "5"].randomElement(using: &random)!, ignoresCase: Bool.random(using: &random)))
         default: .column(column, .isMissing)
         }
     }

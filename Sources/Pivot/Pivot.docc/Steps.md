@@ -25,10 +25,11 @@ Each source row becomes one row per listed column. The other columns are repeate
 |---|---|
 | `equals`, `not-equals`, `less`, `at-most`, `greater`, `at-least` | `column`, `op`, `value` |
 | `in` | `column`, `op`, `values` |
+| `contains`: a text with this text somewhere in it | `column`, `op`, `value`, *`ignoreCase`* |
 | `present`, `missing` | `column`, `op` |
 | One of several, all of several, the opposite | `{"any": […]}`, `{"all": […]}`, `{"not": {…}}` |
 
-A row has to meet every condition of the list. One without a value meets only `missing` and `not-equals`.
+A row has to meet every condition of the list. One without a value meets only `missing` and `not-equals`. `contains` on a value that isn't a text is an error. With `"ignoreCase": true`, letters are compared in lowercase one by one, so `Ä` finds `ä`, but `SS` doesn't find `ß`.
 
 ### New columns: derive
 

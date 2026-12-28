@@ -100,6 +100,7 @@ struct FilterCompiler {
             }
             return Compiled(passes: wrapped(.joined(parts.map(\.passes), by: " OR ")),
                             needsMemory: parts.compactMap(\.needsMemory).first)
+        case .contains(let text, let ignoresCase): return contains(column, text, ignoresCase: ignoresCase)
         case .isLess(let operand): return compare(column, "<", operand)
         case .isAtMost(let operand): return compare(column, "<=", operand)
         case .isGreater(let operand): return compare(column, ">", operand)
@@ -124,6 +125,21 @@ struct FilterCompiler {
             exceptions.append(Fragment(sql: "(\(name) IS NOT NULL AND NOT \(kind(name, isText: isText)))"))
         }
         return Compiled(passes: passes, needsMemory: exceptions.isEmpty ? nil : wrapped(.joined(exceptions, by: " OR ")))
+    }
+
+    private func contains(_ column: String, _ text: String, ignoresCase: Bool) -> Compiled {
+        let name = quoted(column)
+        var exceptions: [Fragment] = []
+        if !table.holdsOnlyTexts(column) {
+            exceptions.append(Fragment(sql: "(\(name) IS NOT NULL AND NOT \(kind(name, isText: true)))"))
+        }
+        if ignoresCase {
+            // SQLite only knows the lowercase of ASCII. Any other text has more bytes than characters.
+            exceptions.append(Fragment(sql: "(\(kind(name, isText: true)) AND length(CAST(\(name) AS BLOB)) <> length(\(name)))"))
+        }
+        let (whole, part) = ignoresCase ? ("lower(\(name))", text.simpleLowercase) : (name, text)
+        return Compiled(passes: Fragment(sql: "(\(kind(name, isText: true)) AND instr(\(whole), ?) > 0)", values: [.text(Array(part.utf8))]),
+                        needsMemory: exceptions.isEmpty ? nil : wrapped(.joined(exceptions, by: " OR ")))
     }
 
     private func kind(_ name: String, isText: Bool) -> String {
