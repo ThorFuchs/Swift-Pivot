@@ -112,6 +112,27 @@ struct SourceStepTests {
         expectFailure(.wrongType, #"{"version": 1, "filter": [{"column": "region", "op": "less", "value": 3}], "select": ["amount"]}"#)
     }
 
+    @Test func textsThatContainAText() throws {
+        func names(_ members: String) throws -> [String] {
+            try lines(evaluate(#"{"version": 1, "filter": [{"column": "a", "op": "contains", \#(members)}], "select": ["n"]}"#, """
+                [{"n": 1, "a": "Süd-Ost"}, {"n": 2, "a": "SÜD"}, {"n": 3, "a": "Su\u{308}d"}, {"n": 4, "a": ""}, {"n": 5, "a": null}, {"n": 6},
+                 {"n": 7, "a": "100 %"}, {"n": 8, "a": "Straße"}, {"n": 9, "a": "İZMİR"}, {"n": 10, "a": "😀ΟΔΟΣ"}]
+                """))
+        }
+        #expect(try names(#""value": "Süd""#) == ["1"])
+        #expect(try names(#""value": "süd", "ignoreCase": true"#) == ["1", "2"])
+        #expect(try names(#""value": "süd", "ignoreCase": false"#).isEmpty)
+        #expect(try names(#""value": "%""#) == ["7"])
+        #expect(try names(#""value": "_""#).isEmpty)
+        #expect(try names(#""value": "STRASSE", "ignoreCase": true"#).isEmpty)
+        #expect(try names(#""value": "izmir", "ignoreCase": true"#) == ["9"])
+        // The last Σ of a word is σ too, letter by letter.
+        #expect(try names(#""value": "δοσ", "ignoreCase": true"#) == ["10"])
+        #expect(try names(#""value": """#) == ["1", "2", "3", "4", "7", "8", "9", "10"])
+        expectFailure(.wrongType, #"{"version": 1, "filter": [{"column": "amount", "op": "contains", "value": "1"}], "select": ["amount"]}"#)
+        expectFailure(.malformedDefinition, #"{"version": 1, "filter": [{"column": "region", "op": "contains", "value": 1}], "select": ["amount"]}"#)
+    }
+
     @Test func filteredRowsAreCounted() throws {
         let result = try evaluate(#"{"version": 1, "filter": [{"column": "region", "op": "equals", "value": "South"}], "measures": [{"as": "n", "op": "count"}]}"#)
         #expect(lines(result) == ["3"])

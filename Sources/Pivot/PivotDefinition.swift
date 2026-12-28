@@ -121,7 +121,8 @@ public struct PivotDefinition: Hashable, Sendable {
         case not(Condition)
 
         /// A test of one column. A row without a value meets only `isMissing`
-        /// and `isNotEqual`; `null` counts as no value.
+        /// and `isNotEqual`; `null` counts as no value. A later version can add
+        /// tests, so a `switch` needs a `default`.
         public enum Test: Hashable, Sendable {
             /// Equals this value. Numbers are compared by value: 1 equals 1.0.
             case isEqual(JSON)
@@ -137,6 +138,13 @@ public struct PivotDefinition: Hashable, Sendable {
             case isAtLeast(JSON)
             /// Equals one of these values.
             case isOneOf([JSON])
+            /// Is a text with this text somewhere in it. Any other value is an error.
+            ///
+            /// The texts are compared by Unicode scalars, so an ü written as one
+            /// scalar doesn't contain one written as u and a mark. `ignoresCase`
+            /// replaces each scalar with its lowercase one first: Ä finds ä, but
+            /// SS doesn't find ß. Every text contains the empty one.
+            case contains(String, ignoresCase: Bool = false)
             /// Has a value other than `null`.
             case isPresent
             /// Is missing or `null`.
