@@ -173,13 +173,16 @@ struct ExactDecimal: Sendable {
     var isZero: Bool { if case .small(0) = coefficient { true } else { false } }
 
     /// The integer value, if it is one and fits.
-    var integer: Int? {
+    var integer: Int? { int128.flatMap { Int(exactly: $0) } }
+
+    /// The integer value, if it is one and fits.
+    var int128: Int128? {
         guard case .small(let value) = coefficient else { return nil }
-        if exponent >= 0 { return exponent > 18 ? nil : Self.shifted(value, by: exponent).flatMap { Int(exactly: $0) } }
+        if exponent >= 0 { return Self.shifted(value, by: exponent) }
         // 12.0 and 1.2e1 are integers too.
         guard exponent >= -38 else { return nil }
         let (quotient, rest) = value.quotientAndRemainder(dividingBy: Self.powers[-exponent])
-        return rest == 0 ? Int(exactly: quotient) : nil
+        return rest == 0 ? quotient : nil
     }
 
     // MARK: Arithmetic

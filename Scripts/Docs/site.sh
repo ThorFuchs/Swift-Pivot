@@ -66,8 +66,10 @@ python3 "$tooling/Scripts/Docs/site.py" --tooling "$tooling" --tooling-sha "$too
     --examples "$(swift build --package-path "$work/quickstart" --show-bin-path)" --out "$out" --mode "$mode" \
     --tag "$tag" --release-url "$release_url" --release-date "$release_date"
 
+modules=Pivot,PivotStatistics,PivotSQLite
+[[ -d "$source_dir/Sources/PivotColumnar" ]] && modules+=,PivotColumnar
 check=(python3 "$tooling/Scripts/Docs/check-site.py" "$out" --source "$source_dir" --expect-sha "$sha"
-       --expect-modules Pivot,PivotStatistics,PivotSQLite)
+       --expect-modules "$modules")
 [[ "$mode" == "release" ]] && check+=(--expect-version "${tag#v}")
 [[ -n "$external" ]] && check+=("$external")
 [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] && check+=(--report "$GITHUB_STEP_SUMMARY")

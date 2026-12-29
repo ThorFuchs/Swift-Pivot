@@ -93,8 +93,9 @@ The package knows no diagrams. Whether four counted bins become a histogram or a
 | `Pivot` | Exact tables from a definition |
 | `PivotStatistics` | Estimates, and chains of definitions |
 | `PivotSQLite` | The same definitions on a SQLite table, with the trait `SQLite` |
+| `PivotColumnar` | The same definitions on Parquet files or a table of DuckDB, with the trait `Columnar` |
 
-Swift 6.2 or later, on macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2 and Linux. The only dependency is [Swift-JSON](https://github.com/ThorFuchs/Swift-JSON), and [Swift-SQLite](https://github.com/ThorFuchs/Swift-SQLite) with the trait.
+Swift 6.2 or later, on macOS 15, iOS 18, tvOS 18, watchOS 11, visionOS 2 and Linux. The only dependency is [Swift-JSON](https://github.com/ThorFuchs/Swift-JSON), and [Swift-SQLite](https://github.com/ThorFuchs/Swift-SQLite) or [Swift-Columnar](https://github.com/ThorFuchs/Swift-Columnar) with their traits.
 
 ## Steps
 
@@ -173,6 +174,20 @@ try await result.keys(ofRow: 0, in: database)   // the rowids behind the first r
 
 SQLite filters, groups, counts and adds up where that is exact. The rest runs in memory on the rows it has gathered. On a Linux machine with four cores, an exact sum in 192 groups took 0.9 s over a million rows and, with an index over the three columns, 1.9 s over ten million. [Its documentation](Sources/PivotSQLite/PivotSQLite.docc/PivotSQLite.md) has the limits and types.
 
+## Straight from Parquet
+
+`PivotColumnar` does the same with DuckDB, for Parquet files and tables of a [Swift-Columnar](https://github.com/ThorFuchs/Swift-Columnar) engine. It needs the trait `Columnar`:
+
+```swift
+import PivotColumnar
+
+let orders = ColumnarPivotSource(parquet: ["/data/orders.parquet"])
+let result = try await definition.evaluate(orders, in: engine)
+try await result.keys(ofRow: 0, in: engine)     // the positions in the file of the rows behind the first row
+```
+
+On a MacBook Pro with M1 Max, counts, exact sums and means in 6 groups took 0.13 s over a Parquet file of 20 million rows, and a total per month 0.09 s. The build compiles DuckDB from source, which takes minutes the first time. [Its documentation](Sources/PivotColumnar/PivotColumnar.docc/PivotColumnar.md) has the types and limits.
+
 ## What you can rely on
 
 - **Exact numbers of any size.** 0.1 + 0.2 is 0.3. Integers are computed as `Int128`, and beyond it with up to 4,096 digits, without a setting. Only a division or a root that doesn't come out even is rounded, to 34 significant digits unless `digits` says otherwise. The result column then says `isRounded`.
@@ -187,8 +202,8 @@ Dates are read as written, `2026-01-31` with or without a time. No time zone is 
 
 ## Not there yet
 
-- Joining two tables in a definition. With SQLite, a view can do it.
-- Adapters for other databases than SQLite.
+- Joining two tables in a definition. With a database, a view can do it.
+- Adapters for other databases than SQLite and DuckDB.
 - Seasonal decomposition, forecasting models beyond regression, and survival curves.
 
 ## Development
