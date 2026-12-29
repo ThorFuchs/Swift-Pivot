@@ -85,7 +85,7 @@ The package knows no diagrams. Whether four counted bins become a histogram or a
 ## Install
 
 ```swift
-.package(url: "https://github.com/ThorFuchs/Swift-Pivot.git", from: "1.0.0")
+.package(url: "https://github.com/ThorFuchs/Swift-Pivot.git", from: "1.1.0")
 ```
 
 | Product | For |
@@ -176,7 +176,7 @@ SQLite filters, groups, counts and adds up where that is exact. The rest runs in
 
 ## Straight from Parquet
 
-`PivotColumnar` does the same with DuckDB, for Parquet files and tables of a [Swift-Columnar](https://github.com/ThorFuchs/Swift-Columnar) engine. It needs the trait `Columnar`:
+`PivotColumnar` does the same with DuckDB, for Parquet files and tables of a [Swift-Columnar](https://github.com/ThorFuchs/Swift-Columnar) engine. It needs version 1.1.0 and the trait `Columnar`:
 
 ```swift
 import PivotColumnar

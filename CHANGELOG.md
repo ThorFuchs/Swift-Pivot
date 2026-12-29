@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.1.0
+
+Definitions of 1.0.0 give the same results.
+
 - `filter`: the test `contains` keeps texts with a given text in them, with `"ignoreCase": true` whatever the case. In Swift it is `.contains(_:ignoresCase:)`. `PivotSQLite` tests it in the database; if the case doesn't matter and the column has letters beyond ASCII, in memory. `Condition.Test` has this new case, so a `switch` over it without a `default` needs it.
 - New module `PivotColumnar`, behind the trait `Columnar`: `PivotDefinition.evaluate(_:in:limits:)` evaluates a definition on Parquet files or a table of a Swift-Columnar engine. DuckDB filters, groups, counts and adds up where that is exact, the rest runs in memory on the rows it has gathered. The result equals the one in memory, and `keys(ofRow:in:)` leads back to the rows of the files.
 - `Examples/calculations.json`: rows, definitions and expected results for checking another client against this package, with the source rows of every result. `Scripts/check-calculations.py` derives them without Swift-Pivot. [Docs/CALCULATIONS.md](Docs/CALCULATIONS.md) says how to compare.
