@@ -2,7 +2,11 @@
 
 ## Unreleased
 
-- The package compiles with Swift 6.2, as documented. Results don't change.
+## 1.1.1
+
+Definitions of 1.1.0 give the same results.
+
+- The package compiles with Swift 6.2, as documented.
 
 ## 1.1.0
 

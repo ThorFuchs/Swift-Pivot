@@ -85,7 +85,7 @@ The package knows no diagrams. Whether four counted bins become a histogram or a
 ## Install
 
 ```swift
-.package(url: "https://github.com/ThorFuchs/Swift-Pivot.git", from: "1.1.0")
+.package(url: "https://github.com/ThorFuchs/Swift-Pivot.git", from: "1.1.1")
 ```
 
 | Product | For |
