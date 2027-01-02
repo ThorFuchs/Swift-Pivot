@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The package compiles with Swift 6.2, as documented. Results don't change.
+
 ## 1.1.0
 
 Definitions of 1.0.0 give the same results.
