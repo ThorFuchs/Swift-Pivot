@@ -261,7 +261,12 @@ private struct Estimation {
     /// `count` equally spaced places, of which the last is exactly `to`.
     private func places(_ count: Int, from: Double, to: Double) -> [Double] {
         guard count > 1 else { return [from] }
-        return (0..<count).map { $0 == count - 1 ? to : from + (to - from) * (Double($0) / Double(count - 1)) }
+        let last = count - 1
+        return (0..<count).map { (place: Int) -> Double in
+            guard place < last else { return to }
+            let share = Double(place) / Double(last)
+            return from + (to - from) * share
+        }
     }
 
     // MARK: Density
@@ -473,7 +478,7 @@ private struct Estimation {
         guard (1...5).contains(regression.degree) else {
             throw PivotError(.contradiction, at: "degree", "The degree has to be between 1 and 5.")
         }
-        let level = try regression.level.map { try level($0) }
+        let level = try regression.level.map { try self.level($0) }
         let fixed = try reservePlaces(regression.places)
         let terms = regression.degree + 1
         for (index, group) in groups.enumerated() {

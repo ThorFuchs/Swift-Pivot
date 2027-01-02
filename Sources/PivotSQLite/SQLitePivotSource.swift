@@ -43,10 +43,10 @@ public struct SQLitePivotResult: Sendable {
     /// They are looked up now. If the table has changed since the
     /// evaluation, they are the rows that belong there today.
     public func keys(ofRow row: Int, in database: SQLiteDatabase) async throws -> [Int64] {
+        let origin = origin
         let gathered = origin.rows[row]
         // A row that stands for itself needs no query.
         if gathered.allSatisfy({ origin.gathered.counts[$0] == 1 }) { return gathered.map { origin.gathered.firstKeys[$0] }.sorted() }
-        let origin = origin
         return try await database.read { transaction throws(SQLiteError) in try origin.keys(of: gathered, in: transaction) }
     }
 

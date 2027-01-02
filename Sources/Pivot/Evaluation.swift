@@ -463,7 +463,7 @@ struct Evaluation {
                 try checkpoint(row)
                 let input = cell(derivation.column, row)
                 if case .join(_, let separator) = derivation.operation {
-                    let texts = try derivation.inputs.flatMap { try texts($0, row, at: path) }
+                    let texts = try derivation.inputs.flatMap { try self.texts($0, row, at: path) }
                     values[row] = texts.isEmpty ? .missing : .value(.string(texts.joined(separator: separator)))
                     continue
                 }
